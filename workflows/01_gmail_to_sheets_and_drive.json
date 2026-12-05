@@ -1,0 +1,790 @@
+{
+  "id": "wfGmailSheets01",
+  "name": "Gmail -> Google Sheets row + attachments in Drive (with error tab and alerts)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "nodes": [
+    {
+      "id": "a1000000-0000-4000-8000-000000000001",
+      "name": "Gmail: new email",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -220,
+        0
+      ],
+      "notes": "Set the label or search filter here (for example label:invoices). Checks every minute.",
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "has:attachment OR subject:(order OR invoice)"
+        },
+        "options": {
+          "downloadAttachments": true,
+          "dataPropertyAttachmentsPrefixName": "attachment_"
+        }
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000003",
+      "name": "Settings (edit me)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// THE ONLY NODE YOU NEED TO EDIT. Every other node reads its values from here.\n// Sheet columns, left to right: message_id | received_at | from_email | from_name | subject | <one column per field below> | attachments | drive_links | status\nconst CFG = {\n  spreadsheetId: \"PUT-YOUR-SPREADSHEET-ID\",   // the long ID in the Sheet's URL\n  sheetTab: \"Emails\",              // tab that gets one row per email\n  errorsTab: \"Errors\",            // tab that gets one row per problem\n  driveFolderId: \"PUT-YOUR-DRIVE-FOLDER-ID\",    // folder for attachments (ID from its URL)\n  alertEmail: \"you@example.com\",          // who is told when something goes wrong\n  // Extra columns pulled out of subject + body. The first (...) group is the value; empty if not found.\n  fields: [\n    { column: 'order_number', pattern: '(?:order|po)\\\\s*(?:#|no\\\\.?|number)?\\\\s*:?\\\\s*((?=[A-Z-]*[0-9])[A-Z0-9][A-Z0-9-]{2,})' },\n    { column: 'amount', pattern: '(?:total|amount)(?:\\\\s*due)?\\\\s*:?\\\\s*[$€£]?\\\\s*([0-9][0-9.,]*[0-9])' },\n  ],\n  // Files NOT saved to Drive: inline pictures from email signatures (Outlook names them image001.png etc.).\n  skipFilePattern: '^(image\\\\d{3}|outlook-?\\\\w*)\\\\.(png|jpe?g|gif)$',   // '' = keep every file\n};\n// Stops at once (red run in Executions) if the placeholders above were not replaced.\nconst unset = Object.entries(CFG).filter(([, v]) => typeof v === 'string' && (v.startsWith('PUT-YOUR') || v === 'you@example.com'));\nif (unset.length) throw new Error('Settings (edit me): fill in ' + unset.map(([k]) => k).join(', '));\nreturn $input.all().map((i) => ({ json: { ...i.json, _cfg: CFG }, binary: i.binary }));"
+      },
+      "notes": "The only node to edit: sheet, folder, alert address, extra columns."
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000004",
+      "name": "Parse email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// One item per email. Pulls the sender, subject, date and the extra fields named in Settings.\nconst cfg = $('Settings (edit me)').first().json._cfg;\nconst iso = (d) => { const t = new Date(d); return isNaN(t) ? new Date().toISOString() : t.toISOString(); };\nreturn $input.all().map((item, idx) => {\n  const m = item.json;\n  const from = (m.from && m.from.value && m.from.value[0]) || {};\n  const text = String(m.text ?? '').slice(0, 20000);\n  const hay = String(m.subject ?? '') + '\\n' + text;\n  const extracted = {};\n  for (const f of cfg.fields) { const r = new RegExp(f.pattern, 'i').exec(hay); extracted[f.column] = r ? r[1].trim() : ''; }\n  const skip = cfg.skipFilePattern ? new RegExp(cfg.skipFilePattern, 'i') : { test: () => false };\n  const attachments = Object.keys(item.binary ?? {}).filter((k) => k.startsWith('attachment_')).sort()\n    .map((k) => ({ key: k, name: item.binary[k].fileName || k })).filter((a) => !skip.test(a.name));\n  const problems = [];\n  if (!m.id) problems.push('the email has no message id');\n  if (!from.address) problems.push('the email has no sender address');\n  return { json: {\n    message_id: String(m.id ?? '').trim(), received_at: iso(m.date), from_email: String(from.address ?? '').toLowerCase(),\n    from_name: String(from.name ?? ''), subject: String(m.subject ?? '').slice(0, 300), ...extracted, attachments,\n    problem: problems.join('; '),\n  }, binary: item.binary, pairedItem: { item: idx } };\n});"
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000005",
+      "name": "Parsed OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1000000-0000-4000-8000-000000000001",
+              "leftValue": "={{ $json.problem }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "empty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000006",
+      "name": "Already in the sheet?",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        -100
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ $('Settings (edit me)').first().json._cfg.spreadsheetId }}/values/{{ encodeURIComponent(\"'\" + $('Settings (edit me)').first().json._cfg.sheetTab.replace(/'/g, \"''\") + \"'!A:A\") }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "onError": "continueErrorOutput",
+      "notes": "Rows are written as plain text (RAW), so a subject starting with = never becomes a formula. Reads column A (message ids). An email already in the sheet is skipped, so a re-check of the inbox never makes a second row."
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000007",
+      "name": "New email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        -160
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1000000-0000-4000-8000-000000000002",
+              "leftValue": "={{ !(($json.values ?? []).flat().map((v) => String(v).trim()).includes($('Parse email').item.json.message_id)) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000008",
+      "name": "Restore email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        -160
+      ],
+      "parameters": {
+        "jsCode": "// The Sheets lookup replaced the item with its answer; bring back the email (and its files) it belongs to.\nreturn $input.all().map((it, i) => { const src = $('Parse email').itemMatching(i); return { json: src.json, binary: src.binary, pairedItem: { item: i } }; });"
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000009",
+      "name": "Has attachments?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1320,
+        -160
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1000000-0000-4000-8000-000000000003",
+              "leftValue": "={{ $json.attachments.length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000010",
+      "name": "One item per attachment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        -300
+      ],
+      "parameters": {
+        "jsCode": "// One item per attachment, so each file is uploaded (and retried) on its own.\nconst out = [];\n$input.all().forEach((it, i) => {\n  for (const a of it.json.attachments) {\n    out.push({ json: { message_id: it.json.message_id, file_name: a.name }, binary: { data: it.binary[a.key] }, pairedItem: { item: i } });\n  }\n});\nreturn out;"
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000011",
+      "name": "Create file in folder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        -300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://www.googleapis.com/drive/v3/files",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "supportsAllDrives",
+              "value": "true"
+            },
+            {
+              "name": "fields",
+              "value": "id,name,webViewLink"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ name: $json.file_name, parents: [ $('Settings (edit me)').first().json._cfg.driveFolderId ] }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "onError": "continueRegularOutput",
+      "notes": "Creates the file directly inside your folder (works for Shared Drives too), then the next node uploads its content."
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000012",
+      "name": "Keep file id",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        -300
+      ],
+      "parameters": {
+        "jsCode": "// The file now exists in the folder (empty); bring back its bytes and keep its id and link.\nreturn $input.all().map((it, i) => {\n  const src = $('One item per attachment').itemMatching(i);\n  const err = it.json.error ? String(it.json.error.message ?? it.json.error).slice(0, 200) : '';\n  return { json: { ...src.json, drive_id: err ? '' : String(it.json.id ?? ''), link: String(it.json.webViewLink ?? ''),\n    upload_error: err ? 'could not create the file in the folder: ' + err : (it.json.id ? '' : 'Drive returned no file id') }, binary: src.binary, pairedItem: { item: i } };\n});"
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000013",
+      "name": "Upload file content",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        -300
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://www.googleapis.com/upload/drive/v3/files/{{ $json.drive_id || 'create-failed' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "uploadType",
+              "value": "media"
+            },
+            {
+              "name": "supportsAllDrives",
+              "value": "true"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "data",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000014",
+      "name": "Attachment result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        -300
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map((it, i) => {\n  const src = $('Keep file id').itemMatching(i).json;\n  let error = src.upload_error;\n  if (!error && it.json.error) error = 'the content could not be uploaded (an empty file with this name is in the folder): ' + String(it.json.error.message ?? it.json.error).slice(0, 150);\n  return { json: { message_id: src.message_id, file_name: src.file_name, link: error ? '' : src.link, error }, pairedItem: { item: i } };\n});"
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000015",
+      "name": "Build rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        -160
+      ],
+      "parameters": {
+        "jsCode": "// One row per email. Files are matched to their email by message id, never by position.\n// Runs once per incoming branch (emails with files / without): each email reaches exactly one branch, so no email is counted twice.\nconst cfg = $('Settings (edit me)').first().json._cfg;\nconst emails = $('Restore email').all().map((e) => e.json);\nconst groups = new Map();\nfor (const it of $input.all()) {\n  const mid = it.json.message_id;\n  if (!groups.has(mid)) groups.set(mid, []);\n  if (it.json.file_name) groups.get(mid).push(it.json);\n}\nreturn [...groups].map(([mid, files]) => {\n  const e = emails.find((x) => x.message_id === mid);\n  const failed = files.filter((f) => f.error);\n  const row = [mid, e.received_at, e.from_email, e.from_name, e.subject, ...cfg.fields.map((f) => e[f.column] ?? ''),\n    files.map((f) => f.file_name).join(', '),\n    files.map((f) => (f.error ? 'UPLOAD FAILED: ' + f.file_name : f.link)).join('\\n'),\n    failed.length ? 'attachment problem' : 'ok'];\n  return { json: { message_id: mid, subject: e.subject, from_email: e.from_email, failed_files: failed.map((f) => ({ name: f.file_name, error: f.error })), row } };\n});"
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000016",
+      "name": "Append row to sheet",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2860,
+        -160
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ $('Settings (edit me)').first().json._cfg.spreadsheetId }}/values/{{ encodeURIComponent(\"'\" + $('Settings (edit me)').first().json._cfg.sheetTab.replace(/'/g, \"''\") + \"'!A1\") }}:append",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "valueInputOption",
+              "value": "RAW"
+            },
+            {
+              "name": "insertDataOption",
+              "value": "INSERT_ROWS"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ values: [ $json.row ] }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000017",
+      "name": "Explain attachment problems",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2860,
+        60
+      ],
+      "parameters": {
+        "jsCode": "// The row is saved anyway; each file that could not be stored becomes one problem report.\nconst out = [];\nfor (const it of $input.all()) for (const f of it.json.failed_files) out.push({ json: {\n  kind: 'attachment not saved', ref: it.json.message_id,\n  message: 'The email \"' + it.json.subject + '\" from ' + it.json.from_email + ' is in the sheet, but its attachment \"' + f.name + '\" could not be saved to Drive. Please save it from the email by hand.',\n  detail: f.error } });\nreturn out;"
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000018",
+      "name": "Explain unreadable email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        200
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map((it) => ({ json: {\n  kind: 'email not understood', ref: it.json.message_id || '-',\n  message: 'An email arrived that could not be read (' + it.json.problem + '). Subject: \"' + it.json.subject + '\". It was NOT added to the sheet.',\n  detail: 'sender: ' + (it.json.from_email || 'unknown') } }));"
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000019",
+      "name": "Explain sheet not reachable",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        40
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map((it, i) => { const e = $('Parse email').itemMatching(i).json; return { json: {\n  kind: 'sheet not reachable', ref: e.message_id,\n  message: 'Google Sheets did not answer (3 tries), so the email \"' + e.subject + '\" from ' + e.from_email + ' was NOT added. It stays in Gmail; re-run this execution from the Executions list once Sheets works.',\n  detail: String(it.json.error?.message ?? it.json.error ?? 'unknown error').slice(0, 300) } }; });"
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000020",
+      "name": "Explain row not saved",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3080,
+        -20
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map((it, i) => { const r = $('Build rows').itemMatching(i).json; return { json: {\n  kind: 'row not saved', ref: r.message_id,\n  message: 'The email \"' + r.subject + '\" from ' + r.from_email + ' could not be written to the sheet (3 tries). Its attachments are already in Drive. Row content: ' + r.row.join(' | ').slice(0, 400),\n  detail: String(it.json.error?.message ?? it.json.error ?? 'unknown error').slice(0, 300) } }; });"
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000021",
+      "name": "Problem",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3300,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Every problem passes here: it goes to the Errors tab and to your inbox.\nreturn $input.all();"
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000022",
+      "name": "Add to Errors tab",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3520,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ $('Settings (edit me)').first().json._cfg.spreadsheetId }}/values/{{ encodeURIComponent(\"'\" + $('Settings (edit me)').first().json._cfg.errorsTab.replace(/'/g, \"''\") + \"'!A1\") }}:append",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "valueInputOption",
+              "value": "RAW"
+            },
+            {
+              "name": "insertDataOption",
+              "value": "INSERT_ROWS"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ values: [[ new Date().toISOString(), $json.kind, $json.ref, $json.message, $json.detail ]] }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1500,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000023",
+      "name": "Build alert email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3520,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// One e-mail per problem, sent with the Gmail API. Text only, so it reads well on a phone.\nconst cfg = $('Settings (edit me)').first().json._cfg;\nconst b64 = (s) => Buffer.from(s, 'utf8').toString('base64');\nconst b64url = (s) => b64(s).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');\nreturn $input.all().map((it) => {\n  const p = it.json;\n  const subject = \"Email-to-Sheet automation\" + ': ' + p.kind;\n  const body = p.message + '\\n\\nReference: ' + (p.ref || '-') + '\\nDetails: ' + (p.detail || '-') + '\\nTime (UTC): ' + new Date().toISOString();\n  const mime = ['To: ' + cfg.alertEmail, 'Subject: =?UTF-8?B?' + b64(subject) + '?=', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', '', body].join('\\r\\n');\n  return { json: { kind: p.kind, ref: p.ref, raw: b64url(mime) } };\n});"
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000024",
+      "name": "Email me the problem",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3740,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ raw: $json.raw }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "onError": "continueRegularOutput",
+      "notes": "Last line of defence: if even this fails, the run is still kept in n8n's Executions list."
+    }
+  ],
+  "connections": {
+    "Gmail: new email": {
+      "main": [
+        [
+          {
+            "node": "Settings (edit me)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings (edit me)": {
+      "main": [
+        [
+          {
+            "node": "Parse email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse email": {
+      "main": [
+        [
+          {
+            "node": "Parsed OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parsed OK?": {
+      "main": [
+        [
+          {
+            "node": "Already in the sheet?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Explain unreadable email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already in the sheet?": {
+      "main": [
+        [
+          {
+            "node": "New email?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Explain sheet not reachable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New email?": {
+      "main": [
+        [
+          {
+            "node": "Restore email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Restore email": {
+      "main": [
+        [
+          {
+            "node": "Has attachments?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has attachments?": {
+      "main": [
+        [
+          {
+            "node": "One item per attachment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One item per attachment": {
+      "main": [
+        [
+          {
+            "node": "Create file in folder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create file in folder": {
+      "main": [
+        [
+          {
+            "node": "Keep file id",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep file id": {
+      "main": [
+        [
+          {
+            "node": "Upload file content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload file content": {
+      "main": [
+        [
+          {
+            "node": "Attachment result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attachment result": {
+      "main": [
+        [
+          {
+            "node": "Build rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build rows": {
+      "main": [
+        [
+          {
+            "node": "Append row to sheet",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Explain attachment problems",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append row to sheet": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Explain row not saved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Explain attachment problems": {
+      "main": [
+        [
+          {
+            "node": "Problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Explain unreadable email": {
+      "main": [
+        [
+          {
+            "node": "Problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Explain sheet not reachable": {
+      "main": [
+        [
+          {
+            "node": "Problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Explain row not saved": {
+      "main": [
+        [
+          {
+            "node": "Problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Problem": {
+      "main": [
+        [
+          {
+            "node": "Add to Errors tab",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Build alert email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build alert email": {
+      "main": [
+        [
+          {
+            "node": "Email me the problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {}
+}

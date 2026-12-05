@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>n8n workflow demo</title>
+<style>
+  :root { --ink:#16181d; --muted:#5d6470; --line:#e3e6ea; --ok:#1f7a4d; --bad:#b4232c; --bg:#f6f7f9; --accent:#ff6d5a; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 15px/1.45 "Segoe UI", system-ui, sans-serif; color:var(--ink); background:var(--bg); }
+  header { padding:18px 28px 14px; background:#fff; border-bottom:1px solid var(--line); }
+  h1 { margin:0; font-size:22px; letter-spacing:-.01em; }
+  h1 small { color:var(--muted); font-weight:400; font-size:15px; margin-left:8px; }
+  #caption { margin-top:10px; font-size:19px; font-weight:600; min-height:28px; }
+  #caption .step { display:inline-block; background:var(--accent); color:#fff; border-radius:999px; padding:1px 11px; margin-right:10px; font-size:15px; }
+  main { display:grid; grid-template-columns: 1.7fr 1fr; gap:16px; padding:16px 28px; }
+  section { background:#fff; border:1px solid var(--line); border-radius:10px; padding:12px 14px; min-height:120px; }
+  section h2 { margin:0 0 8px; font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+  table { width:100%; border-collapse:collapse; font-size:13.5px; }
+  th, td { text-align:left; padding:5px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; font-size:12px; }
+  tr.new { animation: flash 1.6s ease-out; }
+  @keyframes flash { from { background:#fff3cd; } to { background:transparent; } }
+  @media (prefers-reduced-motion: reduce) { tr.new, li.new { animation:none; } }
+  .bad { color:var(--bad); font-weight:600; }
+  .ok { color:var(--ok); font-weight:600; }
+  ul { list-style:none; margin:0; padding:0; font-size:13.5px; }
+  li { padding:5px 0; border-bottom:1px solid var(--line); }
+  li.new { animation: flash 1.6s ease-out; }
+  .side { display:grid; gap:16px; align-content:start; }
+  .count { float:right; font-variant-numeric: tabular-nums; color:var(--ink); }
+  .empty { color:var(--muted); font-style:italic; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">…</h1>
+  <div id="caption"></div>
+</header>
+<main>
+  <section><h2 id="mainTitle">Result</h2><div id="main"></div></section>
+  <div class="side">
+    <section><h2 id="sideTitle">Files</h2><div id="side"></div></section>
+    <section><h2>Alerts sent to your inbox <span class="count" id="alertCount">0</span></h2><ul id="alerts"></ul></section>
+  </div>
+</main>
+<script>
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+let seen = new Set();
+function rowsHtml(head, rows, keyOf) {
+  if (!rows.length) return '<div class="empty">nothing yet</div>';
+  return `<table><tr>${head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr>${rows.map((r) => {
+    const k = keyOf(r); const cls = seen.has(k) ? "" : "new"; seen.add(k);
+    return `<tr class="${cls}">${r.cells.map((c) => `<td class="${c.cls ?? ""}">${esc(c.v).replace(/\n/g, "<br>")}</td>`).join("")}</tr>`;
+  }).join("")}</table>`;
+}
+async function tick() {
+  try {
+    const d = await (await fetch("/view")).json();
+    document.getElementById("title").innerHTML = esc(d.title) + `<small>${esc(d.subtitle)}</small>`;
+    document.getElementById("caption").innerHTML = d.caption ? `<span class="step">${esc(d.step)}</span>${esc(d.caption)}` : "";
+    document.getElementById("mainTitle").textContent = d.mainTitle;
+    document.getElementById("sideTitle").textContent = d.sideTitle;
+    document.getElementById("main").innerHTML = rowsHtml(d.head, d.rows, (r) => "m" + r.key);
+    document.getElementById("side").innerHTML = d.side.length ? `<ul>${d.side.map((s) => { const k = "s" + s; const c = seen.has(k) ? "" : "new"; seen.add(k); return `<li class="${c}">${esc(s)}</li>`; }).join("")}</ul>` : '<div class="empty">nothing yet</div>';
+    document.getElementById("alerts").innerHTML = d.alerts.length ? d.alerts.map((a, i) => { const k = "a" + i + a.subject; const c = seen.has(k) ? "" : "new"; seen.add(k); return `<li class="${c}"><span class="bad">${esc(a.subject)}</span><br>${esc(a.body.split("\n")[0].slice(0, 170))}</li>`; }).join("") : '<li class="empty">none</li>';
+    document.getElementById("alertCount").textContent = d.alerts.length;
+  } catch {}
+  setTimeout(tick, 400);
+}
+tick();
+</script>
+</body>
+</html>

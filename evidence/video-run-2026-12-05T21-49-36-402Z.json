@@ -1,0 +1,26 @@
+{
+  "ran_at": "2026-12-05T21:49:36.402Z",
+  "videos": [
+    {
+      "file": "01_gmail_to_sheets_and_drive.mp4",
+      "seconds": 67.1,
+      "scenario_seconds": 77,
+      "alerts": 2,
+      "final": 2
+    },
+    {
+      "file": "02_form_lead_to_hubspot_no_duplicates.mp4",
+      "seconds": 59.4,
+      "scenario_seconds": 65,
+      "alerts": 1,
+      "final": 1
+    },
+    {
+      "file": "03_shopify_order_to_xero_invoice.mp4",
+      "seconds": 58.9,
+      "scenario_seconds": 66,
+      "alerts": 1,
+      "final": 2
+    }
+  ]
+}

@@ -1,0 +1,961 @@
+{
+  "id": "wfFormHubspot02",
+  "name": "Form lead -> HubSpot contact without duplicates (+ note, alerts)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "nodes": [
+    {
+      "id": "a2000000-0000-4000-8000-000000000001",
+      "name": "Lead form",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -220,
+        0
+      ],
+      "webhookId": "b2000000-0000-4000-8000-000000000001",
+      "notes": "Your form posts here with the header you set in the Header Auth credential. Requests without it get 403 and never reach HubSpot.",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-in",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000002",
+      "name": "Settings (edit me)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// THE ONLY NODE YOU NEED TO EDIT.\nconst CFG = {\n  defaultCountryCode: '1',          // used when a phone number is typed without +country (1 = US/Canada, 34 = Spain)\n  lifecycleStage: 'lead',           // HubSpot lifecycle stage for new contacts\n  sourceLabel: 'Website form',      // shown at the start of the note on the contact\n  alertEmail: \"you@example.com\",\n};\n// Stops at once (red run in Executions) if the placeholders above were not replaced.\nconst unset = Object.entries(CFG).filter(([, v]) => typeof v === 'string' && (v.startsWith('PUT-YOUR') || v === 'you@example.com'));\nif (unset.length) throw new Error('Settings (edit me): fill in ' + unset.map(([k]) => k).join(', '));\nreturn $input.all().map((i) => ({ json: { ...i.json, _cfg: CFG } }));"
+      },
+      "notes": "The only node to edit: sheet, folder, alert address, extra columns."
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000003",
+      "name": "Normalize lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Accepts the field names most form tools send (Webflow, Typeform, Elementor, WPForms, plain HTML).\nconst cfg = $('Settings (edit me)').first().json._cfg;\nconst b = $('Lead form').first().json.body ?? {};\nconst pick = (...keys) => { for (const k of keys) { const v = b[k]; if (v !== undefined && v !== null && String(v).trim()) return String(v).trim(); } return ''; };\nconst email = pick('email', 'Email', 'email_address', 'your-email').toLowerCase();\nlet firstname = pick('first_name', 'firstname', 'firstName'), lastname = pick('last_name', 'lastname', 'lastName');\nconst full = pick('name', 'full_name', 'your-name');\nif (!firstname && full) { const parts = full.split(/\\s+/); firstname = parts.shift(); lastname = lastname || parts.join(' '); }\nconst raw = pick('phone', 'phone_number', 'tel', 'Phone');\nlet phone = '';\nif (raw) {\n  const d = raw.replace(/\\D/g, '');\n  if (raw.trim().startsWith('+')) phone = '+' + d;\n  else if (d.startsWith('00')) phone = '+' + d.slice(2);\n  else if (d.startsWith(cfg.defaultCountryCode) && d.length > 10) phone = '+' + d;\n  else phone = '+' + cfg.defaultCountryCode + d.replace(/^0+/, '');\n  if (phone.length < 9 || phone.length > 16) phone = '';\n}\nconst emailOk = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(email);\nconst reason = !emailOk && !phone ? 'no valid email or phone' : '';\nreturn [{ json: {\n  email: emailOk ? email : '', firstname: firstname.slice(0, 80), lastname: lastname.slice(0, 80), phone,\n  // HubSpot keeps phones as typed; it also indexes the digits without the country code, which is what we search on.\n  phone_national: phone.startsWith('+' + cfg.defaultCountryCode) ? phone.slice(1 + cfg.defaultCountryCode.length) : '',\n  company: pick('company', 'Company', 'business').slice(0, 120), message: pick('message', 'Message', 'comments', 'your-message').slice(0, 4000),\n  source: pick('source', 'utm_source') || cfg.sourceLabel, valid: !reason, reason,\n} }];"
+      }
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000004",
+      "name": "Valid lead?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c2000000-0000-4000-8000-000000000001",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000005",
+      "name": "Reply 422 (bad lead)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        220
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'rejected', reason: $json.reason }) }}",
+        "options": {
+          "responseCode": 422
+        }
+      }
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000006",
+      "name": "Find contact (email or phone)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        -100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.hubapi.com/crm/v3/objects/contacts/search",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ filterGroups: [ ...($json.email ? [{ filters: [{ propertyName: 'email', operator: 'EQ', value: $json.email }] }] : []), ...($json.phone ? [{ filters: [{ propertyName: 'phone', operator: 'EQ', value: $json.phone }] }] : []) ], properties: ['email','firstname','lastname','phone','company'], limit: 10 }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "onError": "continueErrorOutput",
+      "notes": "Filter groups are OR: same email, or the same phone stored in international format."
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000026",
+      "name": "No match yet, phone given?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        -100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c2000000-0000-4000-8000-000000000006",
+              "leftValue": "={{ ($json.results ?? []).length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "c2000000-0000-4000-8000-000000000007",
+              "leftValue": "={{ $('Normalize lead').first().json.phone_national }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000027",
+      "name": "Find by phone index",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        -20
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.hubapi.com/crm/v3/objects/contacts/search",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ filterGroups: [{ filters: [{ propertyName: 'hs_searchable_calculated_phone_number', operator: 'EQ', value: $('Normalize lead').first().json.phone_national }] }], properties: ['email','firstname','lastname','phone','company'], limit: 10 }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1500,
+      "onError": "continueRegularOutput",
+      "notes": "Finds contacts whose phone was typed in another format, using HubSpot's digits-only phone index. Optional: if this search fails, the workflow carries on without it."
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000007",
+      "name": "Decide",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -100
+      ],
+      "parameters": {
+        "jsCode": "// Match by email first, then by phone. Never create a second contact for the same person.\n// Existing values are never overwritten; only empty fields are filled in.\nconst cfg = $('Settings (edit me)').first().json._cfg;\nconst lead = $('Normalize lead').first().json;\nconst wanted = { email: lead.email, firstname: lead.firstname, lastname: lead.lastname, phone: lead.phone, company: lead.company };\nfor (const k of Object.keys(wanted)) if (!wanted[k]) delete wanted[k];\n// Results of the main search plus, if it ran, the phone-index search (a failed phone-index search is simply ignored).\nconst seen = new Set();\nconst found = [...($('Find contact (email or phone)').first().json.results ?? []), ...($json.results ?? [])].filter((r) => !seen.has(r.id) && seen.add(r.id));\nconst byEmail = lead.email ? found.find((r) => String(r.properties?.email ?? '').toLowerCase() === lead.email) : null;\nconst tail = (p) => String(p ?? '').replace(/[^0-9]/g, '').slice(-9);\nconst byPhone = lead.phone ? found.find((r) => tail(r.properties?.phone).length >= 7 && tail(r.properties?.phone) === tail(lead.phone)) : null;\nconst match = byEmail ?? byPhone ?? null;\nconst matched_by = byEmail ? 'email' : byPhone ? 'phone' : '';\nif (!match) return [{ json: { action: 'create', properties: { ...wanted, lifecyclestage: cfg.lifecycleStage } } }];\nconst fill = {};\n// The form is public: a contact matched only by phone never gets an email or phone written by a stranger (the message still lands as a note).\nconst identity = matched_by === 'email' ? [] : ['email', 'phone'];\nfor (const [k, v] of Object.entries(wanted)) if (!identity.includes(k) && !String(match.properties?.[k] ?? '').trim()) fill[k] = v;\nreturn [{ json: { action: 'update', outcome: 'updated', contact_id: String(match.id), matched_by, properties: fill, fill_count: Object.keys(fill).length } }];"
+      }
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000008",
+      "name": "Existing contact?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1540,
+        -100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c2000000-0000-4000-8000-000000000002",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "update",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000009",
+      "name": "Anything to fill in?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1980,
+        -260
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c2000000-0000-4000-8000-000000000003",
+              "leftValue": "={{ $json.fill_count }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000010",
+      "name": "Fill empty fields",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        -360
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.hubapi.com/crm/v3/objects/contacts/{{ $json.contact_id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ properties: $json.properties }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000011",
+      "name": "Create contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        60
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.hubapi.com/crm/v3/objects/contacts",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ properties: $json.properties }) }}",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Not retried: repeating a create could make a duplicate. A 409 answer is handled in the next node."
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000012",
+      "name": "Check create result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        60
+      ],
+      "parameters": {
+        "jsCode": "// A create is NOT retried blindly (a retry could make a duplicate). A 409 means the contact exists: use it.\nconst r = $json;\nif (r.error || r.statusCode === undefined) return [{ json: { outcome: 'error', detail: 'no answer from HubSpot: ' + String(r.error?.message ?? r.error ?? 'unknown').slice(0, 250) } }];\nconst code = Number(r.statusCode);\nif (code >= 200 && code < 300) return [{ json: { outcome: 'created', contact_id: String(r.body?.id ?? '') } }];\nconst msg = typeof r.body === 'string' ? r.body : JSON.stringify(r.body ?? {});\nconst existing = /Existing ID:\\s*(\\d+)/i.exec(msg)?.[1];\nif (code === 409 && existing) return [{ json: { outcome: 'conflict', contact_id: existing } }];\nreturn [{ json: { outcome: 'error', detail: 'HTTP ' + code + ' ' + msg.slice(0, 250) } }];"
+      }
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000013",
+      "name": "Created?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2200,
+        60
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c2000000-0000-4000-8000-000000000004",
+              "leftValue": "={{ $json.outcome }}",
+              "rightValue": "created",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000014",
+      "name": "Already exists (409)?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2420,
+        160
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c2000000-0000-4000-8000-000000000005",
+              "leftValue": "={{ $json.outcome }}",
+              "rightValue": "conflict",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000015",
+      "name": "Get that contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2640,
+        60
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.hubapi.com/crm/v3/objects/contacts/{{ $json.contact_id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "properties",
+              "value": "email,firstname,lastname,phone,company"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000016",
+      "name": "Decide (after 409)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2860,
+        60
+      ],
+      "parameters": {
+        "jsCode": "// HubSpot said the contact already exists: use exactly that contact.\n// Existing values are never overwritten; only empty fields are filled in.\nconst cfg = $('Settings (edit me)').first().json._cfg;\nconst lead = $('Normalize lead').first().json;\nconst wanted = { email: lead.email, firstname: lead.firstname, lastname: lead.lastname, phone: lead.phone, company: lead.company };\nfor (const k of Object.keys(wanted)) if (!wanted[k]) delete wanted[k];\nconst found = $json.id ? [$json] : [];\nconst match = found[0];\nconst matched_by = 'create conflict';\nconst fill = {};\n// The form is public: a contact matched only by phone never gets an email or phone written by a stranger (the message still lands as a note).\nconst identity = matched_by === 'email' ? [] : ['email', 'phone'];\nfor (const [k, v] of Object.entries(wanted)) if (!identity.includes(k) && !String(match.properties?.[k] ?? '').trim()) fill[k] = v;\nreturn [{ json: { action: 'update', outcome: 'updated', contact_id: String(match.id), matched_by, properties: fill, fill_count: Object.keys(fill).length } }];"
+      }
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000017",
+      "name": "Build note",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3080,
+        -160
+      ],
+      "parameters": {
+        "jsCode": "const cfg = $('Settings (edit me)').first().json._cfg;\nconst lead = $('Normalize lead').first().json;\nconst contact_id = String($json.contact_id ?? $json.id ?? '');\nconst outcome = $json.outcome === 'created' ? 'created' : 'updated';\nconst body = cfg.sourceLabel + (lead.source && lead.source !== cfg.sourceLabel ? ' (' + lead.source + ')' : '') + ': ' + (lead.message || '(no message)');\nreturn [{ json: { contact_id, outcome, note: { properties: { hs_timestamp: new Date().toISOString(), hs_note_body: body.slice(0, 5000) },\n  associations: [{ to: { id: contact_id }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 202 }] }] } } }];"
+      }
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000018",
+      "name": "Add note to contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3300,
+        -160
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.hubapi.com/crm/v3/objects/notes",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.note) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000019",
+      "name": "Reply 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        3520,
+        -160
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: $('Build note').first().json.outcome, contact_id: $('Build note').first().json.contact_id }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000020",
+      "name": "Explain CRM not reachable",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        160
+      ],
+      "parameters": {
+        "jsCode": "const lead = $('Normalize lead').first().json;\nreturn $input.all().map((it) => ({ json: {\n  kind: \"CRM not reachable\", ref: lead.email || lead.phone,\n  message: 'HubSpot did not answer (3 tries), so this lead is NOT in the CRM yet. Please add it by hand.' + ' The full lead is below, so nothing is lost: ' + JSON.stringify({ email: lead.email, phone: lead.phone, firstname: lead.firstname, lastname: lead.lastname, company: lead.company, message: lead.message }),\n  detail: String(it.json.detail ?? it.json.error?.message ?? it.json.error ?? '').slice(0, 300) } }));"
+      }
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000021",
+      "name": "Explain contact not saved",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const lead = $('Normalize lead').first().json;\nreturn $input.all().map((it) => ({ json: {\n  kind: \"contact not saved\", ref: lead.email || lead.phone,\n  message: 'HubSpot refused to create or update the contact, so this lead is NOT in the CRM. Please add it by hand.' + ' The full lead is below, so nothing is lost: ' + JSON.stringify({ email: lead.email, phone: lead.phone, firstname: lead.firstname, lastname: lead.lastname, company: lead.company, message: lead.message }),\n  detail: String(it.json.detail ?? it.json.error?.message ?? it.json.error ?? '').slice(0, 300) } }));"
+      }
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000022",
+      "name": "Explain note not saved",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3520,
+        60
+      ],
+      "parameters": {
+        "jsCode": "const lead = $('Normalize lead').first().json;\nreturn $input.all().map((it) => ({ json: {\n  kind: \"note not saved\", ref: lead.email || lead.phone,\n  message: 'The contact is in HubSpot, but the message could not be attached as a note. Copy it from here.' + ' The full lead is below, so nothing is lost: ' + JSON.stringify({ email: lead.email, phone: lead.phone, firstname: lead.firstname, lastname: lead.lastname, company: lead.company, message: lead.message }),\n  detail: String(it.json.detail ?? it.json.error?.message ?? it.json.error ?? '').slice(0, 300) } }));"
+      }
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000023",
+      "name": "Build alert email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3740,
+        160
+      ],
+      "parameters": {
+        "jsCode": "// One e-mail per problem, sent with the Gmail API. Text only, so it reads well on a phone.\nconst cfg = $('Settings (edit me)').first().json._cfg;\nconst b64 = (s) => Buffer.from(s, 'utf8').toString('base64');\nconst b64url = (s) => b64(s).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');\nreturn $input.all().map((it) => {\n  const p = it.json;\n  const subject = \"Form-to-HubSpot automation\" + ': ' + p.kind;\n  const body = p.message + '\\n\\nReference: ' + (p.ref || '-') + '\\nDetails: ' + (p.detail || '-') + '\\nTime (UTC): ' + new Date().toISOString();\n  const mime = ['To: ' + cfg.alertEmail, 'Subject: =?UTF-8?B?' + b64(subject) + '?=', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', '', body].join('\\r\\n');\n  return { json: { kind: p.kind, ref: p.ref, raw: b64url(mime) } };\n});"
+      }
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000024",
+      "name": "Email me the problem",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3960,
+        160
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ raw: $json.raw }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "onError": "continueRegularOutput",
+      "notes": "Last line of defence: if even this fails, the run is still kept in n8n's Executions list."
+    },
+    {
+      "id": "a2000000-0000-4000-8000-000000000025",
+      "name": "Reply 202 (kept for follow-up)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        4180,
+        160
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'received', note: 'saved for manual follow-up' }) }}",
+        "options": {
+          "responseCode": 202
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Lead form": {
+      "main": [
+        [
+          {
+            "node": "Settings (edit me)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings (edit me)": {
+      "main": [
+        [
+          {
+            "node": "Normalize lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize lead": {
+      "main": [
+        [
+          {
+            "node": "Valid lead?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid lead?": {
+      "main": [
+        [
+          {
+            "node": "Find contact (email or phone)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reply 422 (bad lead)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find contact (email or phone)": {
+      "main": [
+        [
+          {
+            "node": "No match yet, phone given?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Explain CRM not reachable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "No match yet, phone given?": {
+      "main": [
+        [
+          {
+            "node": "Find by phone index",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Decide",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find by phone index": {
+      "main": [
+        [
+          {
+            "node": "Decide",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide": {
+      "main": [
+        [
+          {
+            "node": "Existing contact?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Existing contact?": {
+      "main": [
+        [
+          {
+            "node": "Anything to fill in?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Create contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything to fill in?": {
+      "main": [
+        [
+          {
+            "node": "Fill empty fields",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fill empty fields": {
+      "main": [
+        [
+          {
+            "node": "Build note",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Explain contact not saved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create contact": {
+      "main": [
+        [
+          {
+            "node": "Check create result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check create result": {
+      "main": [
+        [
+          {
+            "node": "Created?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Created?": {
+      "main": [
+        [
+          {
+            "node": "Build note",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Already exists (409)?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already exists (409)?": {
+      "main": [
+        [
+          {
+            "node": "Get that contact",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Explain contact not saved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get that contact": {
+      "main": [
+        [
+          {
+            "node": "Decide (after 409)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Explain contact not saved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide (after 409)": {
+      "main": [
+        [
+          {
+            "node": "Anything to fill in?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build note": {
+      "main": [
+        [
+          {
+            "node": "Add note to contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add note to contact": {
+      "main": [
+        [
+          {
+            "node": "Reply 200",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Explain note not saved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Explain CRM not reachable": {
+      "main": [
+        [
+          {
+            "node": "Build alert email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Explain contact not saved": {
+      "main": [
+        [
+          {
+            "node": "Build alert email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Explain note not saved": {
+      "main": [
+        [
+          {
+            "node": "Build alert email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build alert email": {
+      "main": [
+        [
+          {
+            "node": "Email me the problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email me the problem": {
+      "main": [
+        [
+          {
+            "node": "Reply 202 (kept for follow-up)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {}
+}

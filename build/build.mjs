@@ -1,0 +1,564 @@
+// Builds three n8n workflows twice from ONE definition:
+//   ../workflows/*.json   - the version a client imports (native Gmail / Shopify triggers, real API hosts, n8n credentials)
+//   ../test/stand/*.json  - the version the test runs (same nodes and same code; the trigger is a webhook,
+//                           API hosts point to a local stand-in, no credentials)
+// The only differences between the two are listed in STAND_DIFF below, and test/run.mjs checks that
+// every Code node is byte-identical in both versions.
+// Run: node docs/БІРЖІ/workflows/build/build.mjs
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+export const MOCK = "http://127.0.0.1:4031";
+export const STAND_DIFF = [
+  "trigger: Gmail Trigger / Shopify Trigger -> Webhook + a node named 'Test: ...' that reshapes the test payload like the real trigger",
+  "HTTP hosts: googleapis.com / hubapi.com / xero.com -> local stand-in " + MOCK,
+  "HTTP authentication: n8n credential -> none",
+  "Settings (edit me): placeholder IDs -> test IDs",
+];
+
+const uid = (wf, n) => `${wf}000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const conn = (to, index = 0) => ({ node: to, type: "main", index });
+const IFOPTS = { caseSensitive: true, leftValue: "", typeValidation: "loose", version: 2 };
+const cond = (id, left, op, right = "") => ({ id, leftValue: left, rightValue: right, operator: op });
+const isTrue = { type: "boolean", operation: "true", singleValue: true };
+
+function make(stand) {
+  const host = (prod) => (stand ? MOCK : prod);
+  const code = (id, name, pos, jsCode, extra = {}) => ({ id, name, type: "n8n-nodes-base.code", typeVersion: 2, position: pos, parameters: { jsCode }, ...extra });
+  const iff = (id, name, pos, conditions, extra = {}) => ({ id, name, type: "n8n-nodes-base.if", typeVersion: 2.2, position: pos, parameters: { conditions: { options: IFOPTS, conditions, combinator: "and" }, options: {} }, ...extra });
+  // HTTP Request: identical in both versions except authentication (credential in production, none on the stand) and the host.
+  const http = (id, name, pos, { method, url, cred, query, headers, json, binaryField, response, extra = {} }) => {
+    const p = { method, url };
+    if (stand) p.authentication = "none";
+    else { p.authentication = "predefinedCredentialType"; p.nodeCredentialType = cred; }
+    if (query) { p.sendQuery = true; p.queryParameters = { parameters: query.map(([name, value]) => ({ name, value })) }; }
+    if (headers) { p.sendHeaders = true; p.headerParameters = { parameters: headers.map(([name, value]) => ({ name, value })) }; }
+    if (json) { p.sendBody = true; p.contentType = "json"; p.specifyBody = "json"; p.jsonBody = json; }
+    if (binaryField) { p.sendBody = true; p.contentType = "binaryData"; p.inputDataFieldName = binaryField; }
+    p.options = { timeout: 30000, ...(response ? { response: { response } } : {}) };
+    return { id, name, type: "n8n-nodes-base.httpRequest", typeVersion: 4.2, position: pos, parameters: p, ...extra };
+  };
+  const retry = (n, onError) => ({ retryOnFail: true, maxTries: n, waitBetweenTries: 1500, onError });
+  const wf = (id, name, nodes, connections) => ({ id, name, active: false, settings: { executionOrder: "v1", saveDataErrorExecution: "all", saveDataSuccessExecution: "all" }, nodes, connections, pinData: {} });
+
+  // Alert e-mail through the Gmail API (the same Google login as the rest). One e-mail per problem.
+  const alertEmailCode = (title) => `// One e-mail per problem, sent with the Gmail API. Text only, so it reads well on a phone.
+const cfg = $('Settings (edit me)').first().json._cfg;
+const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
+const b64url = (s) => b64(s).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+return $input.all().map((it) => {
+  const p = it.json;
+  const subject = ${JSON.stringify(title)} + ': ' + p.kind;
+  const body = p.message + '\\n\\nReference: ' + (p.ref || '-') + '\\nDetails: ' + (p.detail || '-') + '\\nTime (UTC): ' + new Date().toISOString();
+  const mime = ['To: ' + cfg.alertEmail, 'Subject: =?UTF-8?B?' + b64(subject) + '?=', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', '', body].join('\\r\\n');
+  return { json: { kind: p.kind, ref: p.ref, raw: b64url(mime) } };
+});`;
+  const gmailSend = (id, pos) => http(id, "Email me the problem", pos, {
+    method: "POST", url: `=${host("https://gmail.googleapis.com")}/gmail/v1/users/me/messages/send`, cred: "gmailOAuth2",
+    json: "={{ JSON.stringify({ raw: $json.raw }) }}", extra: { ...retry(3, "continueRegularOutput"), notes: "Last line of defence: if even this fails, the run is still kept in n8n's Executions list." },
+  });
+
+  // =====================================================================================
+  // 01  Gmail -> Google Sheets -> Google Drive
+  // =====================================================================================
+  const W1 = "a1";
+  const cfg1 = stand
+    ? { spreadsheetId: "test-sheet", sheetTab: "Emails", errorsTab: "Errors", driveFolderId: "test-folder", alertEmail: "ops@example.com" }
+    : { spreadsheetId: "PUT-YOUR-SPREADSHEET-ID", sheetTab: "Emails", errorsTab: "Errors", driveFolderId: "PUT-YOUR-DRIVE-FOLDER-ID", alertEmail: "you@example.com" };
+  const settings1 = `// THE ONLY NODE YOU NEED TO EDIT. Every other node reads its values from here.
+// Sheet columns, left to right: message_id | received_at | from_email | from_name | subject | <one column per field below> | attachments | drive_links | status
+const CFG = {
+  spreadsheetId: ${JSON.stringify(cfg1.spreadsheetId)},   // the long ID in the Sheet's URL
+  sheetTab: ${JSON.stringify(cfg1.sheetTab)},              // tab that gets one row per email
+  errorsTab: ${JSON.stringify(cfg1.errorsTab)},            // tab that gets one row per problem
+  driveFolderId: ${JSON.stringify(cfg1.driveFolderId)},    // folder for attachments (ID from its URL)
+  alertEmail: ${JSON.stringify(cfg1.alertEmail)},          // who is told when something goes wrong
+  // Extra columns pulled out of subject + body. The first (...) group is the value; empty if not found.
+  fields: [
+    { column: 'order_number', pattern: '(?:order|po)\\\\s*(?:#|no\\\\.?|number)?\\\\s*:?\\\\s*((?=[A-Z-]*[0-9])[A-Z0-9][A-Z0-9-]{2,})' },
+    { column: 'amount', pattern: '(?:total|amount)(?:\\\\s*due)?\\\\s*:?\\\\s*[$€£]?\\\\s*([0-9][0-9.,]*[0-9])' },
+  ],
+  // Files NOT saved to Drive: inline pictures from email signatures (Outlook names them image001.png etc.).
+  skipFilePattern: '^(image\\\\d{3}|outlook-?\\\\w*)\\\\.(png|jpe?g|gif)$',   // '' = keep every file
+};
+// Stops at once (red run in Executions) if the placeholders above were not replaced.
+const unset = Object.entries(CFG).filter(([, v]) => typeof v === 'string' && (v.startsWith('PUT-YOUR') || v === 'you@example.com'));
+if (unset.length) throw new Error('Settings (edit me): fill in ' + unset.map(([k]) => k).join(', '));
+return $input.all().map((i) => ({ json: { ...i.json, _cfg: CFG }, binary: i.binary }));`;
+
+  const parse1 = `// One item per email. Pulls the sender, subject, date and the extra fields named in Settings.
+const cfg = $('Settings (edit me)').first().json._cfg;
+const iso = (d) => { const t = new Date(d); return isNaN(t) ? new Date().toISOString() : t.toISOString(); };
+return $input.all().map((item, idx) => {
+  const m = item.json;
+  const from = (m.from && m.from.value && m.from.value[0]) || {};
+  const text = String(m.text ?? '').slice(0, 20000);
+  const hay = String(m.subject ?? '') + '\\n' + text;
+  const extracted = {};
+  for (const f of cfg.fields) { const r = new RegExp(f.pattern, 'i').exec(hay); extracted[f.column] = r ? r[1].trim() : ''; }
+  const skip = cfg.skipFilePattern ? new RegExp(cfg.skipFilePattern, 'i') : { test: () => false };
+  const attachments = Object.keys(item.binary ?? {}).filter((k) => k.startsWith('attachment_')).sort()
+    .map((k) => ({ key: k, name: item.binary[k].fileName || k })).filter((a) => !skip.test(a.name));
+  const problems = [];
+  if (!m.id) problems.push('the email has no message id');
+  if (!from.address) problems.push('the email has no sender address');
+  return { json: {
+    message_id: String(m.id ?? '').trim(), received_at: iso(m.date), from_email: String(from.address ?? '').toLowerCase(),
+    from_name: String(from.name ?? ''), subject: String(m.subject ?? '').slice(0, 300), ...extracted, attachments,
+    problem: problems.join('; '),
+  }, binary: item.binary, pairedItem: { item: idx } };
+});`;
+
+  const restore1 = `// The Sheets lookup replaced the item with its answer; bring back the email (and its files) it belongs to.
+return $input.all().map((it, i) => { const src = $('Parse email').itemMatching(i); return { json: src.json, binary: src.binary, pairedItem: { item: i } }; });`;
+
+  const split1 = `// One item per attachment, so each file is uploaded (and retried) on its own.
+const out = [];
+$input.all().forEach((it, i) => {
+  for (const a of it.json.attachments) {
+    out.push({ json: { message_id: it.json.message_id, file_name: a.name }, binary: { data: it.binary[a.key] }, pairedItem: { item: i } });
+  }
+});
+return out;`;
+
+  const afterUpload1 = `// The file now exists in the folder (empty); bring back its bytes and keep its id and link.
+return $input.all().map((it, i) => {
+  const src = $('One item per attachment').itemMatching(i);
+  const err = it.json.error ? String(it.json.error.message ?? it.json.error).slice(0, 200) : '';
+  return { json: { ...src.json, drive_id: err ? '' : String(it.json.id ?? ''), link: String(it.json.webViewLink ?? ''),
+    upload_error: err ? 'could not create the file in the folder: ' + err : (it.json.id ? '' : 'Drive returned no file id') }, binary: src.binary, pairedItem: { item: i } };
+});`;
+
+  const attResult1 = `return $input.all().map((it, i) => {
+  const src = $('Keep file id').itemMatching(i).json;
+  let error = src.upload_error;
+  if (!error && it.json.error) error = 'the content could not be uploaded (an empty file with this name is in the folder): ' + String(it.json.error.message ?? it.json.error).slice(0, 150);
+  return { json: { message_id: src.message_id, file_name: src.file_name, link: error ? '' : src.link, error }, pairedItem: { item: i } };
+});`;
+
+  const buildRows1 = `// One row per email. Files are matched to their email by message id, never by position.
+// Runs once per incoming branch (emails with files / without): each email reaches exactly one branch, so no email is counted twice.
+const cfg = $('Settings (edit me)').first().json._cfg;
+const emails = $('Restore email').all().map((e) => e.json);
+const groups = new Map();
+for (const it of $input.all()) {
+  const mid = it.json.message_id;
+  if (!groups.has(mid)) groups.set(mid, []);
+  if (it.json.file_name) groups.get(mid).push(it.json);
+}
+return [...groups].map(([mid, files]) => {
+  const e = emails.find((x) => x.message_id === mid);
+  const failed = files.filter((f) => f.error);
+  const row = [mid, e.received_at, e.from_email, e.from_name, e.subject, ...cfg.fields.map((f) => e[f.column] ?? ''),
+    files.map((f) => f.file_name).join(', '),
+    files.map((f) => (f.error ? 'UPLOAD FAILED: ' + f.file_name : f.link)).join('\\n'),
+    failed.length ? 'attachment problem' : 'ok'];
+  return { json: { message_id: mid, subject: e.subject, from_email: e.from_email, failed_files: failed.map((f) => ({ name: f.file_name, error: f.error })), row } };
+});`;
+
+  const explainUploads1 = `// The row is saved anyway; each file that could not be stored becomes one problem report.
+const out = [];
+for (const it of $input.all()) for (const f of it.json.failed_files) out.push({ json: {
+  kind: 'attachment not saved', ref: it.json.message_id,
+  message: 'The email "' + it.json.subject + '" from ' + it.json.from_email + ' is in the sheet, but its attachment "' + f.name + '" could not be saved to Drive. Please save it from the email by hand.',
+  detail: f.error } });
+return out;`;
+  const explainParse1 = `return $input.all().map((it) => ({ json: {
+  kind: 'email not understood', ref: it.json.message_id || '-',
+  message: 'An email arrived that could not be read (' + it.json.problem + '). Subject: "' + it.json.subject + '". It was NOT added to the sheet.',
+  detail: 'sender: ' + (it.json.from_email || 'unknown') } }));`;
+  const explainRead1 = `return $input.all().map((it, i) => { const e = $('Parse email').itemMatching(i).json; return { json: {
+  kind: 'sheet not reachable', ref: e.message_id,
+  message: 'Google Sheets did not answer (3 tries), so the email "' + e.subject + '" from ' + e.from_email + ' was NOT added. It stays in Gmail; re-run this execution from the Executions list once Sheets works.',
+  detail: String(it.json.error?.message ?? it.json.error ?? 'unknown error').slice(0, 300) } }; });`;
+  const explainAppend1 = `return $input.all().map((it, i) => { const r = $('Build rows').itemMatching(i).json; return { json: {
+  kind: 'row not saved', ref: r.message_id,
+  message: 'The email "' + r.subject + '" from ' + r.from_email + ' could not be written to the sheet (3 tries). Its attachments are already in Drive. Row content: ' + r.row.join(' | ').slice(0, 400),
+  detail: String(it.json.error?.message ?? it.json.error ?? 'unknown error').slice(0, 300) } }; });`;
+
+  const settingsNode = (id, pos, js) => code(id, "Settings (edit me)", pos, js, { notes: "The only node to edit: sheet, folder, alert address, extra columns." });
+  const nodes1 = [];
+  const c1 = {};
+  if (stand) {
+    nodes1.push({ id: uid(W1, 1), name: "Test email in", type: "n8n-nodes-base.webhook", typeVersion: 2, position: [-440, 0], webhookId: uid("b1", 1), parameters: { httpMethod: "POST", path: "test-email", responseMode: "onReceived", options: {} } });
+    nodes1.push(code(uid(W1, 2), "Test: shape like Gmail trigger", [-220, 0], `// TEST STAND ONLY. Turns {emails:[{id, from, subject, text, date, files:[{name, mime, b64}]}]} into what the Gmail Trigger outputs.
+const out = [];
+for (const e of $input.first().json.body.emails ?? []) {
+  const binary = {};
+  for (const [n, f] of (e.files ?? []).entries()) binary['attachment_' + n] = await this.helpers.prepareBinaryData(Buffer.from(f.b64, 'base64'), f.name, f.mime);
+  out.push({ json: { id: e.id, threadId: e.id, subject: e.subject, date: e.date, text: e.text, html: '', from: e.from ? { value: [{ address: e.from, name: e.from_name ?? '' }], text: e.from } : { value: [] } }, binary });
+}
+return out;`));
+    c1["Test email in"] = { main: [[conn("Test: shape like Gmail trigger")]] };
+    c1["Test: shape like Gmail trigger"] = { main: [[conn("Settings (edit me)")]] };
+  } else {
+    nodes1.push({ id: uid(W1, 1), name: "Gmail: new email", type: "n8n-nodes-base.gmailTrigger", typeVersion: 1.2, position: [-220, 0], notes: "Set the label or search filter here (for example label:invoices). Checks every minute.",
+      parameters: { pollTimes: { item: [{ mode: "everyMinute" }] }, simple: false, filters: { q: "has:attachment OR subject:(order OR invoice)" }, options: { downloadAttachments: true, dataPropertyAttachmentsPrefixName: "attachment_" } } });
+    c1["Gmail: new email"] = { main: [[conn("Settings (edit me)")]] };
+  }
+  const G = host("https://sheets.googleapis.com");
+  const S = "$('Settings (edit me)').first().json._cfg";
+  nodes1.push(
+    settingsNode(uid(W1, 3), [0, 0], settings1),
+    code(uid(W1, 4), "Parse email", [220, 0], parse1),
+    iff(uid(W1, 5), "Parsed OK?", [440, 0], [cond(uid("c1", 1), "={{ $json.problem }}", { type: "string", operation: "empty", singleValue: true })]),
+    http(uid(W1, 6), "Already in the sheet?", [660, -100], { method: "GET", cred: "googleSheetsOAuth2Api",
+      url: `=${G}/v4/spreadsheets/{{ ${S}.spreadsheetId }}/values/{{ encodeURIComponent("'" + ${S}.sheetTab.replace(/'/g, "''") + "'!A:A") }}`,
+      extra: { ...retry(3, "continueErrorOutput"), notes: "Rows are written as plain text (RAW), so a subject starting with = never becomes a formula. Reads column A (message ids). An email already in the sheet is skipped, so a re-check of the inbox never makes a second row." } }),
+    iff(uid(W1, 7), "New email?", [880, -160], [cond(uid("c1", 2), `={{ !(($json.values ?? []).flat().map((v) => String(v).trim()).includes($('Parse email').item.json.message_id)) }}`, isTrue)]),
+    code(uid(W1, 8), "Restore email", [1100, -160], restore1),
+    iff(uid(W1, 9), "Has attachments?", [1320, -160], [cond(uid("c1", 3), "={{ $json.attachments.length }}", { type: "number", operation: "gt" }, 0)]),
+    code(uid(W1, 10), "One item per attachment", [1540, -300], split1),
+    http(uid(W1, 11), "Create file in folder", [1760, -300], { method: "POST", cred: "googleDriveOAuth2Api",
+      url: `=${host("https://www.googleapis.com")}/drive/v3/files`, query: [["supportsAllDrives", "true"], ["fields", "id,name,webViewLink"]],
+      json: `={{ JSON.stringify({ name: $json.file_name, parents: [ ${S}.driveFolderId ] }) }}`,
+      extra: { ...retry(3, "continueRegularOutput"), notes: "Creates the file directly inside your folder (works for Shared Drives too), then the next node uploads its content." } }),
+    code(uid(W1, 12), "Keep file id", [1980, -300], afterUpload1),
+    http(uid(W1, 13), "Upload file content", [2200, -300], { method: "PATCH", cred: "googleDriveOAuth2Api",
+      url: `=${host("https://www.googleapis.com")}/upload/drive/v3/files/{{ $json.drive_id || 'create-failed' }}`,
+      query: [["uploadType", "media"], ["supportsAllDrives", "true"]], binaryField: "data", extra: retry(3, "continueRegularOutput") }),
+    code(uid(W1, 14), "Attachment result", [2420, -300], attResult1),
+    code(uid(W1, 15), "Build rows", [2640, -160], buildRows1),
+    http(uid(W1, 16), "Append row to sheet", [2860, -160], { method: "POST", cred: "googleSheetsOAuth2Api",
+      url: `=${G}/v4/spreadsheets/{{ ${S}.spreadsheetId }}/values/{{ encodeURIComponent("'" + ${S}.sheetTab.replace(/'/g, "''") + "'!A1") }}:append`,
+      query: [["valueInputOption", "RAW"], ["insertDataOption", "INSERT_ROWS"]],
+      json: "={{ JSON.stringify({ values: [ $json.row ] }) }}", extra: retry(3, "continueErrorOutput") }),
+    code(uid(W1, 17), "Explain attachment problems", [2860, 60], explainUploads1),
+    code(uid(W1, 18), "Explain unreadable email", [660, 200], explainParse1),
+    code(uid(W1, 19), "Explain sheet not reachable", [880, 40], explainRead1),
+    code(uid(W1, 20), "Explain row not saved", [3080, -20], explainAppend1),
+    code(uid(W1, 21), "Problem", [3300, 200], "// Every problem passes here: it goes to the Errors tab and to your inbox.\nreturn $input.all();"),
+    http(uid(W1, 22), "Add to Errors tab", [3520, 100], { method: "POST", cred: "googleSheetsOAuth2Api",
+      url: `=${G}/v4/spreadsheets/{{ ${S}.spreadsheetId }}/values/{{ encodeURIComponent("'" + ${S}.errorsTab.replace(/'/g, "''") + "'!A1") }}:append`,
+      query: [["valueInputOption", "RAW"], ["insertDataOption", "INSERT_ROWS"]],
+      json: "={{ JSON.stringify({ values: [[ new Date().toISOString(), $json.kind, $json.ref, $json.message, $json.detail ]] }) }}", extra: retry(2, "continueRegularOutput") }),
+    code(uid(W1, 23), "Build alert email", [3520, 300], alertEmailCode("Email-to-Sheet automation")),
+    gmailSend(uid(W1, 24), [3740, 300]),
+  );
+  Object.assign(c1, {
+    "Settings (edit me)": { main: [[conn("Parse email")]] },
+    "Parse email": { main: [[conn("Parsed OK?")]] },
+    "Parsed OK?": { main: [[conn("Already in the sheet?")], [conn("Explain unreadable email")]] },
+    "Already in the sheet?": { main: [[conn("New email?")], [conn("Explain sheet not reachable")]] },
+    "New email?": { main: [[conn("Restore email")], []] },
+    "Restore email": { main: [[conn("Has attachments?")]] },
+    "Has attachments?": { main: [[conn("One item per attachment")], [conn("Build rows")]] },
+    "One item per attachment": { main: [[conn("Create file in folder")]] },
+    "Create file in folder": { main: [[conn("Keep file id")]] },
+    "Keep file id": { main: [[conn("Upload file content")]] },
+    "Upload file content": { main: [[conn("Attachment result")]] },
+    "Attachment result": { main: [[conn("Build rows")]] },
+    "Build rows": { main: [[conn("Append row to sheet"), conn("Explain attachment problems")]] },
+    "Append row to sheet": { main: [[], [conn("Explain row not saved")]] },
+    "Explain attachment problems": { main: [[conn("Problem")]] },
+    "Explain unreadable email": { main: [[conn("Problem")]] },
+    "Explain sheet not reachable": { main: [[conn("Problem")]] },
+    "Explain row not saved": { main: [[conn("Problem")]] },
+    "Problem": { main: [[conn("Add to Errors tab"), conn("Build alert email")]] },
+    "Build alert email": { main: [[conn("Email me the problem")]] },
+  });
+  const wf1 = wf("wfGmailSheets01", "Gmail -> Google Sheets row + attachments in Drive (with error tab and alerts)", nodes1, c1);
+
+  // =====================================================================================
+  // 02  Form lead -> HubSpot contact, de-duplicated
+  // =====================================================================================
+  const W2 = "a2";
+  const settings2 = `// THE ONLY NODE YOU NEED TO EDIT.
+const CFG = {
+  defaultCountryCode: '1',          // used when a phone number is typed without +country (1 = US/Canada, 34 = Spain)
+  lifecycleStage: 'lead',           // HubSpot lifecycle stage for new contacts
+  sourceLabel: 'Website form',      // shown at the start of the note on the contact
+  alertEmail: ${JSON.stringify(stand ? "ops@example.com" : "you@example.com")},
+};
+// Stops at once (red run in Executions) if the placeholders above were not replaced.
+const unset = Object.entries(CFG).filter(([, v]) => typeof v === 'string' && (v.startsWith('PUT-YOUR') || v === 'you@example.com'));
+if (unset.length) throw new Error('Settings (edit me): fill in ' + unset.map(([k]) => k).join(', '));
+return $input.all().map((i) => ({ json: { ...i.json, _cfg: CFG } }));`;
+  const normalize2 = `// Accepts the field names most form tools send (Webflow, Typeform, Elementor, WPForms, plain HTML).
+const cfg = $('Settings (edit me)').first().json._cfg;
+const b = $('Lead form').first().json.body ?? {};
+const pick = (...keys) => { for (const k of keys) { const v = b[k]; if (v !== undefined && v !== null && String(v).trim()) return String(v).trim(); } return ''; };
+const email = pick('email', 'Email', 'email_address', 'your-email').toLowerCase();
+let firstname = pick('first_name', 'firstname', 'firstName'), lastname = pick('last_name', 'lastname', 'lastName');
+const full = pick('name', 'full_name', 'your-name');
+if (!firstname && full) { const parts = full.split(/\\s+/); firstname = parts.shift(); lastname = lastname || parts.join(' '); }
+const raw = pick('phone', 'phone_number', 'tel', 'Phone');
+let phone = '';
+if (raw) {
+  const d = raw.replace(/\\D/g, '');
+  if (raw.trim().startsWith('+')) phone = '+' + d;
+  else if (d.startsWith('00')) phone = '+' + d.slice(2);
+  else if (d.startsWith(cfg.defaultCountryCode) && d.length > 10) phone = '+' + d;
+  else phone = '+' + cfg.defaultCountryCode + d.replace(/^0+/, '');
+  if (phone.length < 9 || phone.length > 16) phone = '';
+}
+const emailOk = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(email);
+const reason = !emailOk && !phone ? 'no valid email or phone' : '';
+return [{ json: {
+  email: emailOk ? email : '', firstname: firstname.slice(0, 80), lastname: lastname.slice(0, 80), phone,
+  // HubSpot keeps phones as typed; it also indexes the digits without the country code, which is what we search on.
+  phone_national: phone.startsWith('+' + cfg.defaultCountryCode) ? phone.slice(1 + cfg.defaultCountryCode.length) : '',
+  company: pick('company', 'Company', 'business').slice(0, 120), message: pick('message', 'Message', 'comments', 'your-message').slice(0, 4000),
+  source: pick('source', 'utm_source') || cfg.sourceLabel, valid: !reason, reason,
+} }];`;
+  const decide2 = (forced) => `// ${forced ? "HubSpot said the contact already exists: use exactly that contact." : "Match by email first, then by phone. Never create a second contact for the same person."}
+// Existing values are never overwritten; only empty fields are filled in.
+const cfg = $('Settings (edit me)').first().json._cfg;
+const lead = $('Normalize lead').first().json;
+const wanted = { email: lead.email, firstname: lead.firstname, lastname: lead.lastname, phone: lead.phone, company: lead.company };
+for (const k of Object.keys(wanted)) if (!wanted[k]) delete wanted[k];
+${forced ? "const found = $json.id ? [$json] : [];\n" : `// Results of the main search plus, if it ran, the phone-index search (a failed phone-index search is simply ignored).
+const seen = new Set();
+const found = [...($('Find contact (email or phone)').first().json.results ?? []), ...($json.results ?? [])].filter((r) => !seen.has(r.id) && seen.add(r.id));
+`}${forced ? "const match = found[0];\nconst matched_by = 'create conflict';" : `const byEmail = lead.email ? found.find((r) => String(r.properties?.email ?? '').toLowerCase() === lead.email) : null;
+const tail = (p) => String(p ?? '').replace(/[^0-9]/g, '').slice(-9);
+const byPhone = lead.phone ? found.find((r) => tail(r.properties?.phone).length >= 7 && tail(r.properties?.phone) === tail(lead.phone)) : null;
+const match = byEmail ?? byPhone ?? null;
+const matched_by = byEmail ? 'email' : byPhone ? 'phone' : '';
+if (!match) return [{ json: { action: 'create', properties: { ...wanted, lifecyclestage: cfg.lifecycleStage } } }];`}
+const fill = {};
+// The form is public: a contact matched only by phone never gets an email or phone written by a stranger (the message still lands as a note).
+const identity = matched_by === 'email' ? [] : ['email', 'phone'];
+for (const [k, v] of Object.entries(wanted)) if (!identity.includes(k) && !String(match.properties?.[k] ?? '').trim()) fill[k] = v;
+return [{ json: { action: 'update', outcome: 'updated', contact_id: String(match.id), matched_by, properties: fill, fill_count: Object.keys(fill).length } }];`;
+  const checkCreate2 = `// A create is NOT retried blindly (a retry could make a duplicate). A 409 means the contact exists: use it.
+const r = $json;
+if (r.error || r.statusCode === undefined) return [{ json: { outcome: 'error', detail: 'no answer from HubSpot: ' + String(r.error?.message ?? r.error ?? 'unknown').slice(0, 250) } }];
+const code = Number(r.statusCode);
+if (code >= 200 && code < 300) return [{ json: { outcome: 'created', contact_id: String(r.body?.id ?? '') } }];
+const msg = typeof r.body === 'string' ? r.body : JSON.stringify(r.body ?? {});
+const existing = /Existing ID:\\s*(\\d+)/i.exec(msg)?.[1];
+if (code === 409 && existing) return [{ json: { outcome: 'conflict', contact_id: existing } }];
+return [{ json: { outcome: 'error', detail: 'HTTP ' + code + ' ' + msg.slice(0, 250) } }];`;
+  const buildNote2 = `const cfg = $('Settings (edit me)').first().json._cfg;
+const lead = $('Normalize lead').first().json;
+const contact_id = String($json.contact_id ?? $json.id ?? '');
+const outcome = $json.outcome === 'created' ? 'created' : 'updated';
+const body = cfg.sourceLabel + (lead.source && lead.source !== cfg.sourceLabel ? ' (' + lead.source + ')' : '') + ': ' + (lead.message || '(no message)');
+return [{ json: { contact_id, outcome, note: { properties: { hs_timestamp: new Date().toISOString(), hs_note_body: body.slice(0, 5000) },
+  associations: [{ to: { id: contact_id }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 202 }] }] } } }];`;
+  const explain2 = (kind, text) => `const lead = $('Normalize lead').first().json;
+return $input.all().map((it) => ({ json: {
+  kind: ${JSON.stringify(kind)}, ref: lead.email || lead.phone,
+  message: ${text} + ' The full lead is below, so nothing is lost: ' + JSON.stringify({ email: lead.email, phone: lead.phone, firstname: lead.firstname, lastname: lead.lastname, company: lead.company, message: lead.message }),
+  detail: String(it.json.detail ?? it.json.error?.message ?? it.json.error ?? '').slice(0, 300) } }));`;
+  const H = host("https://api.hubapi.com");
+  const respond = (id, name, pos, code_, body) => ({ id, name, type: "n8n-nodes-base.respondToWebhook", typeVersion: 1.1, position: pos, parameters: { respondWith: "json", responseBody: body, options: { responseCode: code_ } } });
+  const nodes2 = [
+    { id: uid(W2, 1), name: "Lead form", type: "n8n-nodes-base.webhook", typeVersion: 2, position: [-220, 0], webhookId: uid("b2", 1),
+      notes: "Your form posts here with the header you set in the Header Auth credential. Requests without it get 403 and never reach HubSpot.",
+      parameters: { httpMethod: "POST", path: "lead-in", authentication: "headerAuth", responseMode: "responseNode", options: {} },
+      ...(stand ? { credentials: { httpHeaderAuth: { id: "stdFormKey0001", name: "Lead form key (test)" } } } : {}) },
+    settingsNode(uid(W2, 2), [0, 0], settings2),
+    code(uid(W2, 3), "Normalize lead", [220, 0], normalize2),
+    iff(uid(W2, 4), "Valid lead?", [440, 0], [cond(uid("c2", 1), "={{ $json.valid }}", isTrue)]),
+    respond(uid(W2, 5), "Reply 422 (bad lead)", [660, 220], 422, "={{ JSON.stringify({ status: 'rejected', reason: $json.reason }) }}"),
+    http(uid(W2, 6), "Find contact (email or phone)", [660, -100], { method: "POST", cred: "hubspotAppToken",
+      url: `=${H}/crm/v3/objects/contacts/search`,
+      json: "={{ JSON.stringify({ filterGroups: [ ...($json.email ? [{ filters: [{ propertyName: 'email', operator: 'EQ', value: $json.email }] }] : []), ...($json.phone ? [{ filters: [{ propertyName: 'phone', operator: 'EQ', value: $json.phone }] }] : []) ], properties: ['email','firstname','lastname','phone','company'], limit: 10 }) }}",
+      extra: { ...retry(3, "continueErrorOutput"), notes: "Filter groups are OR: same email, or the same phone stored in international format." } }),
+    iff(uid(W2, 26), "No match yet, phone given?", [880, -100], [
+      cond(uid("c2", 6), "={{ ($json.results ?? []).length }}", { type: "number", operation: "equals" }, 0),
+      cond(uid("c2", 7), "={{ $('Normalize lead').first().json.phone_national }}", { type: "string", operation: "notEmpty", singleValue: true }),
+    ]),
+    http(uid(W2, 27), "Find by phone index", [1100, -20], { method: "POST", cred: "hubspotAppToken",
+      url: `=${H}/crm/v3/objects/contacts/search`,
+      json: "={{ JSON.stringify({ filterGroups: [{ filters: [{ propertyName: 'hs_searchable_calculated_phone_number', operator: 'EQ', value: $('Normalize lead').first().json.phone_national }] }], properties: ['email','firstname','lastname','phone','company'], limit: 10 }) }}",
+      extra: { ...retry(2, "continueRegularOutput"), notes: "Finds contacts whose phone was typed in another format, using HubSpot's digits-only phone index. Optional: if this search fails, the workflow carries on without it." } }),
+    code(uid(W2, 7), "Decide", [1320, -100], decide2(false)),
+    iff(uid(W2, 8), "Existing contact?", [1100, -100], [cond(uid("c2", 2), "={{ $json.action }}", { type: "string", operation: "equals" }, "update")]),
+    iff(uid(W2, 9), "Anything to fill in?", [1540, -260], [cond(uid("c2", 3), "={{ $json.fill_count }}", { type: "number", operation: "gt" }, 0)]),
+    http(uid(W2, 10), "Fill empty fields", [1760, -360], { method: "PATCH", cred: "hubspotAppToken",
+      url: `=${H}/crm/v3/objects/contacts/{{ $json.contact_id }}`, json: "={{ JSON.stringify({ properties: $json.properties }) }}", extra: retry(3, "continueErrorOutput") }),
+    http(uid(W2, 11), "Create contact", [1320, 60], { method: "POST", cred: "hubspotAppToken",
+      url: `=${H}/crm/v3/objects/contacts`, json: "={{ JSON.stringify({ properties: $json.properties }) }}",
+      response: { fullResponse: true, neverError: true, responseFormat: "json" }, extra: { onError: "continueRegularOutput", notes: "Not retried: repeating a create could make a duplicate. A 409 answer is handled in the next node." } }),
+    code(uid(W2, 12), "Check create result", [1540, 60], checkCreate2),
+    iff(uid(W2, 13), "Created?", [1760, 60], [cond(uid("c2", 4), "={{ $json.outcome }}", { type: "string", operation: "equals" }, "created")]),
+    iff(uid(W2, 14), "Already exists (409)?", [1980, 160], [cond(uid("c2", 5), "={{ $json.outcome }}", { type: "string", operation: "equals" }, "conflict")]),
+    http(uid(W2, 15), "Get that contact", [2200, 60], { method: "GET", cred: "hubspotAppToken",
+      url: `=${H}/crm/v3/objects/contacts/{{ $json.contact_id }}`, query: [["properties", "email,firstname,lastname,phone,company"]], extra: retry(3, "continueErrorOutput") }),
+    code(uid(W2, 16), "Decide (after 409)", [2420, 60], decide2(true)),
+    code(uid(W2, 17), "Build note", [2640, -160], buildNote2),
+    http(uid(W2, 18), "Add note to contact", [2860, -160], { method: "POST", cred: "hubspotAppToken",
+      url: `=${H}/crm/v3/objects/notes`, json: "={{ JSON.stringify($json.note) }}", extra: retry(3, "continueErrorOutput") }),
+    respond(uid(W2, 19), "Reply 200", [3080, -160], 200, "={{ JSON.stringify({ status: $('Build note').first().json.outcome, contact_id: $('Build note').first().json.contact_id }) }}"),
+    code(uid(W2, 20), "Explain CRM not reachable", [880, 160], explain2("CRM not reachable", "'HubSpot did not answer (3 tries), so this lead is NOT in the CRM yet. Please add it by hand.'")),
+    code(uid(W2, 21), "Explain contact not saved", [2200, 300], explain2("contact not saved", "'HubSpot refused to create or update the contact, so this lead is NOT in the CRM. Please add it by hand.'")),
+    code(uid(W2, 22), "Explain note not saved", [3080, 60], explain2("note not saved", "'The contact is in HubSpot, but the message could not be attached as a note. Copy it from here.'")),
+    code(uid(W2, 23), "Build alert email", [3300, 160], alertEmailCode("Form-to-HubSpot automation")),
+    gmailSend(uid(W2, 24), [3520, 160]),
+    respond(uid(W2, 25), "Reply 202 (kept for follow-up)", [3740, 160], 202, "={{ JSON.stringify({ status: 'received', note: 'saved for manual follow-up' }) }}"),
+  ];
+  // Make room on the canvas for the two phone-index nodes.
+  for (const n of nodes2) if (n.position[0] >= 1100 && !["No match yet, phone given?", "Find by phone index", "Decide"].includes(n.name)) n.position = [n.position[0] + 440, n.position[1]];
+  const c2 = {
+    "Lead form": { main: [[conn("Settings (edit me)")]] },
+    "Settings (edit me)": { main: [[conn("Normalize lead")]] },
+    "Normalize lead": { main: [[conn("Valid lead?")]] },
+    "Valid lead?": { main: [[conn("Find contact (email or phone)")], [conn("Reply 422 (bad lead)")]] },
+    "Find contact (email or phone)": { main: [[conn("No match yet, phone given?")], [conn("Explain CRM not reachable")]] },
+    "No match yet, phone given?": { main: [[conn("Find by phone index")], [conn("Decide")]] },
+    "Find by phone index": { main: [[conn("Decide")]] },
+    "Decide": { main: [[conn("Existing contact?")]] },
+    "Existing contact?": { main: [[conn("Anything to fill in?")], [conn("Create contact")]] },
+    "Anything to fill in?": { main: [[conn("Fill empty fields")], [conn("Build note")]] },
+    "Fill empty fields": { main: [[conn("Build note")], [conn("Explain contact not saved")]] },
+    "Create contact": { main: [[conn("Check create result")]] },
+    "Check create result": { main: [[conn("Created?")]] },
+    "Created?": { main: [[conn("Build note")], [conn("Already exists (409)?")]] },
+    "Already exists (409)?": { main: [[conn("Get that contact")], [conn("Explain contact not saved")]] },
+    "Get that contact": { main: [[conn("Decide (after 409)")], [conn("Explain contact not saved")]] },
+    "Decide (after 409)": { main: [[conn("Anything to fill in?")]] },
+    "Build note": { main: [[conn("Add note to contact")]] },
+    "Add note to contact": { main: [[conn("Reply 200")], [conn("Explain note not saved")]] },
+    "Explain CRM not reachable": { main: [[conn("Build alert email")]] },
+    "Explain contact not saved": { main: [[conn("Build alert email")]] },
+    "Explain note not saved": { main: [[conn("Build alert email")]] },
+    "Build alert email": { main: [[conn("Email me the problem")]] },
+    "Email me the problem": { main: [[conn("Reply 202 (kept for follow-up)")]] },
+  };
+  const wf2 = wf("wfFormHubspot02", "Form lead -> HubSpot contact without duplicates (+ note, alerts)", nodes2, c2);
+
+  // =====================================================================================
+  // 03  Shopify order -> Xero invoice
+  // =====================================================================================
+  const W3 = "a3";
+  const settings3 = `// THE ONLY NODE YOU NEED TO EDIT.
+const CFG = {
+  xeroTenantId: ${JSON.stringify(stand ? "test-tenant" : "PUT-YOUR-XERO-TENANT-ID")}, // Xero organisation id
+  salesAccountCode: '200',      // revenue account for products
+  shippingAccountCode: '200',   // revenue account for shipping
+  taxType: 'OUTPUT',            // Xero tax rate code; the tax amount itself is copied from Shopify
+  invoiceStatus: 'DRAFT',       // DRAFT = your accountant approves; AUTHORISED = final at once
+  dueDays: 14,
+  skipTestOrders: true,
+  onlyPaid: false,              // true = invoice only orders already marked paid
+  alertEmail: ${JSON.stringify(stand ? "ops@example.com" : "you@example.com")},
+};
+// Stops at once (red run in Executions) if the placeholders above were not replaced.
+const unset = Object.entries(CFG).filter(([, v]) => typeof v === 'string' && (v.startsWith('PUT-YOUR') || v === 'you@example.com'));
+if (unset.length) throw new Error('Settings (edit me): fill in ' + unset.map(([k]) => k).join(', '));
+return $input.all().map((i) => ({ json: { ...i.json, _cfg: CFG } }));`;
+  const map3 = `// Shopify order -> Xero invoice. Checks the lines add up to the order total BEFORE anything is created.
+const cfg = $('Settings (edit me)').first().json._cfg;
+const o = $input.first().json;
+const r2 = (n) => Math.round(Number(n) * 100) / 100;
+const sum = (a, f) => r2(a.reduce((s, x) => s + Number(f(x) || 0), 0));
+const ref = String(o.name ?? o.order_number ?? '');
+if (o.test && cfg.skipTestOrders) return [{ json: { outcome: 'skip', reason: 'test order', ref } }];
+if (cfg.onlyPaid && o.financial_status !== 'paid') return [{ json: { outcome: 'skip', reason: 'not paid yet (' + o.financial_status + ')', ref } }];
+const problems = [];
+if (!o.id || !ref) problems.push('the order has no id or number');
+const items = Array.isArray(o.line_items) ? o.line_items : [];
+if (!items.length) problems.push('the order has no products');
+const lines = items.map((li) => {
+  const qty = Number(li.quantity), unit = Number(li.price);
+  const disc = sum(li.discount_allocations ?? [], (d) => d.amount);
+  const line = { Description: [li.title, li.variant_title].filter(Boolean).join(' - ') + (li.sku ? ' (SKU ' + li.sku + ')' : ''), Quantity: qty, UnitAmount: unit,
+    AccountCode: cfg.salesAccountCode, TaxType: cfg.taxType, TaxAmount: sum(li.tax_lines ?? [], (t) => t.price), _net: r2(qty * unit - disc) };
+  if (disc) line.DiscountAmount = disc;
+  if (!(qty > 0) || !(unit >= 0)) problems.push('bad quantity or price on "' + li.title + '"');
+  return line;
+});
+for (const s of o.shipping_lines ?? []) {
+  const price = r2(s.discounted_price ?? s.price);
+  if (price > 0) lines.push({ Description: 'Shipping: ' + s.title, Quantity: 1, UnitAmount: price, AccountCode: cfg.shippingAccountCode, TaxType: cfg.taxType, TaxAmount: sum(s.tax_lines ?? [], (t) => t.price), _net: price });
+}
+const net = sum(lines, (l) => l._net), tax = sum(lines, (l) => l.TaxAmount);
+const computed = o.taxes_included ? net : r2(net + tax);
+const total = r2(o.total_price);
+if (items.length && Math.abs(computed - total) > 0.01) problems.push('invoice lines add up to ' + computed + ' but the order total is ' + total + ' (gift card, tip or custom adjustment?)');
+if (problems.length) return [{ json: { outcome: 'problem', ref, reason: problems.join('; ') } }];
+const c = o.customer ?? {}, b = o.billing_address ?? {};
+const name = b.company || [c.first_name ?? b.first_name, c.last_name ?? b.last_name].filter(Boolean).join(' ') || o.email || 'Shopify customer';
+const date = String(o.created_at ?? new Date().toISOString()).slice(0, 10);
+const due = new Date(Date.parse(date) + cfg.dueDays * 86400000).toISOString().slice(0, 10);
+return [{ json: { outcome: 'invoice', ref, order_total: total, idempotency_key: 'shopify-order-' + o.id,
+  invoice: { Type: 'ACCREC', Contact: { Name: name, ...((o.email || c.email) ? { EmailAddress: o.email || c.email } : {}) }, Date: date, DueDate: due, Reference: ref,
+    CurrencyCode: o.currency, LineAmountTypes: o.taxes_included ? 'Inclusive' : 'Exclusive', Status: cfg.invoiceStatus,
+    LineItems: lines.map(({ _net, ...l }) => l) } } }];`;
+  const checkTotal3 = `// Xero calculates the total itself: compare it with the Shopify total so a wrong invoice never goes unnoticed.
+const want = $('Order to invoice').first().json;
+const inv = ($json.Invoices ?? [])[0] ?? {};
+if (inv.InvoiceID && Math.abs(Number(inv.Total) - want.order_total) <= 0.01) return [];
+return [{ json: { kind: 'invoice total differs', ref: want.ref,
+  message: 'Invoice for order ' + want.ref + ' was created in Xero as ' + (inv.Status ?? '?') + ', but its total ' + inv.Total + ' is not the order total ' + want.order_total + '. Please check it before sending.',
+  detail: 'InvoiceID ' + (inv.InvoiceID ?? '-') } }];`;
+  const explain3 = (kind, text) => `const o = $('Order to invoice').first().json;
+return $input.all().map((it) => {
+  const e = it.json.error ?? {};
+  const raw = typeof e === 'string' ? e : JSON.stringify(e);
+  // HTTP status and Xero's own reasons (ValidationErrors[].Message), when the error carries them.
+  const status = String(e.httpCode ?? e.status ?? (/(^|[^0-9])([45][0-9][0-9])([^0-9]|$)/.exec(raw) ?? [])[2] ?? '');
+  const refused = status.startsWith('4') && status !== '429';
+  const reasons = [...raw.matchAll(/Message[^A-Za-z]{0,12}([A-Za-z0-9'][^"]{2,200})/g)]
+    .map((m) => m[1].split(String.fromCharCode(92))[0]).filter((m) => m !== 'A validation exception occurred');
+  return { json: { kind: ${JSON.stringify(kind)}, ref: o.ref,
+    message: ${text},
+    detail: (reasons.length ? 'Xero says: ' + [...new Set(reasons)].join('; ') + ' | ' : '') + 'HTTP ' + (status || '-') + ' | ' + String(e.message ?? o.reason ?? '').slice(0, 200) } };
+});`;
+  const X = host("https://api.xero.com");
+  const xh = (extra = []) => [["xero-tenant-id", `={{ ${S}.xeroTenantId }}`], ["Accept", "application/json"], ...extra];
+  const nodes3 = [];
+  const c3 = {};
+  if (stand) {
+    nodes3.push({ id: uid(W3, 1), name: "Test order in", type: "n8n-nodes-base.webhook", typeVersion: 2, position: [-440, 0], webhookId: uid("b3", 1), parameters: { httpMethod: "POST", path: "test-order", responseMode: "onReceived", options: {} } });
+    nodes3.push(code(uid(W3, 2), "Test: shape like Shopify trigger", [-220, 0], "// TEST STAND ONLY. The Shopify Trigger outputs the order itself; the webhook wraps it in {body}.\nreturn [{ json: $input.first().json.body }];"));
+    c3["Test order in"] = { main: [[conn("Test: shape like Shopify trigger")]] };
+    c3["Test: shape like Shopify trigger"] = { main: [[conn("Settings (edit me)")]] };
+  } else {
+    nodes3.push({ id: uid(W3, 1), name: "Shopify: new order", type: "n8n-nodes-base.shopifyTrigger", typeVersion: 1, position: [-220, 0], webhookId: uid("b3", 1),
+      notes: "n8n registers the Shopify webhook and checks Shopify's signature for you.", parameters: { authentication: "accessToken", topic: "orders/create" } });
+    c3["Shopify: new order"] = { main: [[conn("Settings (edit me)")]] };
+  }
+  nodes3.push(
+    settingsNode(uid(W3, 3), [0, 0], settings3),
+    code(uid(W3, 4), "Order to invoice", [220, 0], map3),
+    iff(uid(W3, 5), "Invoice it?", [440, 0], [cond(uid("c3", 1), "={{ $json.outcome }}", { type: "string", operation: "equals" }, "invoice")]),
+    iff(uid(W3, 6), "Problem?", [660, 200], [cond(uid("c3", 2), "={{ $json.outcome }}", { type: "string", operation: "equals" }, "problem")], { notes: "false = a test order or unpaid order, skipped on purpose." }),
+    http(uid(W3, 7), "Already invoiced?", [660, -100], { method: "GET", cred: "xeroOAuth2Api", url: `=${X}/api.xro/2.0/Invoices`,
+      query: [["where", "={{ 'Reference==\"' + $json.ref + '\"' }}"]], headers: xh(), extra: { ...retry(3, "continueErrorOutput"), notes: "Shopify can send the same order twice; this check makes sure it is invoiced once." } }),
+    iff(uid(W3, 8), "Not invoiced yet?", [880, -100], [cond(uid("c3", 3), "={{ ($json.Invoices ?? []).length }}", { type: "number", operation: "equals" }, 0)]),
+    http(uid(W3, 9), "Create invoice in Xero", [1100, -200], { method: "PUT", cred: "xeroOAuth2Api", url: `=${X}/api.xro/2.0/Invoices`,
+      headers: xh([["Idempotency-Key", "={{ $('Order to invoice').first().json.idempotency_key }}"]]),
+      json: "={{ JSON.stringify({ Invoices: [ $('Order to invoice').first().json.invoice ] }) }}",
+      extra: { ...retry(3, "continueErrorOutput"), notes: "Safe to retry: the Idempotency-Key makes Xero create the invoice once even if a retry repeats the call." } }),
+    code(uid(W3, 10), "Check total in Xero", [1320, -200], checkTotal3),
+    code(uid(W3, 11), "Explain order problem", [880, 300], explain3("order not invoiced", "'Order ' + o.ref + ' was NOT invoiced: ' + o.reason + '. Please create this invoice by hand.'")),
+    code(uid(W3, 12), "Explain Xero problem", [1100, 60], explain3("Xero problem", "(refused ? 'Xero refused the invoice for order ' + o.ref + ' (see details: usually an account code, tax rate or currency that does not exist in your Xero). Fix it in Settings, then re-run this execution.' : 'Xero did not answer (3 tries), so order ' + o.ref + ' is NOT invoiced yet. Re-run this execution from the Executions list once Xero works.')")),
+    code(uid(W3, 13), "Build alert email", [1540, 160], alertEmailCode("Shopify-to-Xero automation")),
+    gmailSend(uid(W3, 14), [1760, 160]),
+  );
+  Object.assign(c3, {
+    "Settings (edit me)": { main: [[conn("Order to invoice")]] },
+    "Order to invoice": { main: [[conn("Invoice it?")]] },
+    "Invoice it?": { main: [[conn("Already invoiced?")], [conn("Problem?")]] },
+    "Problem?": { main: [[conn("Explain order problem")], []] },
+    "Already invoiced?": { main: [[conn("Not invoiced yet?")], [conn("Explain Xero problem")]] },
+    "Not invoiced yet?": { main: [[conn("Create invoice in Xero")], []] },
+    "Create invoice in Xero": { main: [[conn("Check total in Xero")], [conn("Explain Xero problem")]] },
+    "Check total in Xero": { main: [[conn("Build alert email")]] },
+    "Explain order problem": { main: [[conn("Build alert email")]] },
+    "Explain Xero problem": { main: [[conn("Build alert email")]] },
+    "Build alert email": { main: [[conn("Email me the problem")]] },
+  });
+  const wf3 = wf("wfShopifyXero03", "Shopify order -> Xero invoice, once per order (totals checked, alerts)", nodes3, c3);
+  return { "01_gmail_to_sheets_and_drive.json": wf1, "02_form_lead_to_hubspot_no_duplicates.json": wf2, "03_shopify_order_to_xero_invoice.json": wf3 };
+}
+
+export function buildAll() {
+  const out = { prod: make(false), stand: make(true) };
+  for (const [dir, set] of [["workflows", out.prod], ["test/stand", out.stand]]) {
+    fs.mkdirSync(path.join(ROOT, dir), { recursive: true });
+    for (const [f, w] of Object.entries(set)) fs.writeFileSync(path.join(ROOT, dir, f), JSON.stringify(w, null, 2) + "\n");
+  }
+  return out;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  buildAll();
+  console.log("written: workflows/*.json (import these) and test/stand/*.json (test only)");
+}
