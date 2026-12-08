@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sample diagnosis: a webhook that runs two or three times per request</title>
+<meta name="description" content="Example of a one-page written n8n diagnosis: cause, test, fix plan, price.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;600;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<main class="doc">
+  <p class="who"><a href="./" id="back">Back to the offer</a></p>
+  <h1>Sample diagnosis: the webhook runs two or three times per request</h1>
+  <p class="note">Built from a public question on the n8n community forum (n8n 1.21, Docker, SQLite). Names removed; the facts are the ones the author posted. A paid diagnosis has the same four parts, written about your workflow.</p>
+
+  <h2>What you told me</h2>
+  <p>One click in the sending app makes the Webhook node receive the same body two or three times, so the workflow writes the same data to the next system two or three times.</p>
+
+  <h2>Cause</h2>
+  <p>The Webhook node was set to answer <em>after the last node finishes</em>. The workflow takes longer than the sending app is willing to wait, so the app decides the delivery failed and sends it again. Each copy starts its own execution; nothing in the workflow notices that the order was already handled.</p>
+  <p>What supports this: after the author switched the node to answer immediately, the copies had not come back so far. A display problem in the editor was ruled out, because the next system really received the data more than once. One check to confirm it in the execution list: the copies should start about one sender timeout apart, not at the same instant.</p>
+  <p><strong>Answering immediately is not the whole fix.</strong> Senders also retry after network errors and restarts, and most webhook providers document “at least once” delivery. A second copy will come again one day; the workflow has to be safe when it does.</p>
+
+  <h2>Test that shows it</h2>
+  <p>Send the same delivery three times, the way a retry does, and count what reaches the next system:</p>
+<pre>for i in 1 2 3; do
+  curl -s -X POST "$N8N/webhook/orders" \
+    -H 'content-type: application/json' \
+    -d '{"event_id":"evt_1042","order":1042,"total":"77.50"}'
+done
+# today:   3 records in the next system
+# after:   1 record, 2 executions end as "already done"</pre>
+
+  <h2>Fix plan</h2>
+  <ol>
+    <li>Webhook node: <em>Respond: Immediately</em>, so the sender stops timing out.</li>
+    <li>Take a delivery key: the sender’s event id if it sends one, otherwise a hash of the fields that define “the same order”.</li>
+    <li>Before the action, record the key in a store that refuses a second copy (a unique column in Postgres or an n8n Data Table checked first). Key already there: stop with “already done”.</li>
+    <li>After the action succeeds, mark the key “done”. If the action fails midway, the key stays “started” and goes to a short daily list to check by hand, instead of being silently retried into a second invoice.</li>
+    <li>Run the three-copy test above, plus two copies arriving at the same second.</li>
+  </ol>
+
+  <h2>Price</h2>
+  <p>In a paid diagnosis this section gives a fixed price and a delivery date for the fix, before any work starts. The diagnosis itself is $150, paid after you have read it.</p>
+
+  <p><a class="mail" id="mail" href="mailto:andrii@solurasystems.com?subject=n8n%20diagnosis">Send me your workflow: andrii@solurasystems.com</a></p>
+</main>
+<script>
+  const ref = new URLSearchParams(location.search).get('ref');
+  if (ref && /^[a-z0-9-]{1,32}$/i.test(ref)) {
+    const a = document.getElementById('mail');
+    a.href = a.href + '%20(ref%3A%20' + encodeURIComponent(ref) + ')';
+    document.getElementById('back').href = './?ref=' + encodeURIComponent(ref);
+  }
+</script>
+</body>
+</html>

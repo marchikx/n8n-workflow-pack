@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>n8n workflows that count every record once — Andrii (Marchik)</title>
+<meta name="description" content="Duplicate webhooks, double invoices, lost executions in n8n. Written diagnosis of one failing workflow in 48 hours, $150, paid after you see it.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;600;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<main>
+  <header class="hero">
+    <p class="who">Andrii, “Marchik” on the n8n community forum</p>
+    <h1>Your n8n workflow should do each thing once. Not twice, not zero times.</h1>
+    <p class="lede">I fix the workflows where money and customers are on the line: webhooks that arrive twice or never, invoices and CRM contacts created twice, executions that show green while nothing happened.</p>
+
+    <figure class="ledger" aria-label="Example: three deliveries of the same webhook produce one invoice">
+      <ol>
+        <li><span class="t">10:02:11</span> POST /webhook/orders <span class="k">order 1042</span> <span class="s ok">invoice created</span></li>
+        <li class="dup"><span class="t">10:02:41</span> POST /webhook/orders <span class="k">order 1042</span> <span class="s">already done, skipped</span></li>
+        <li class="dup"><span class="t">10:03:41</span> POST /webhook/orders <span class="k">order 1042</span> <span class="s">already done, skipped</span></li>
+      </ol>
+      <figcaption>3 deliveries of one order, 1 invoice. That is the whole job.</figcaption>
+    </figure>
+  </header>
+
+  <section id="offer" aria-labelledby="offer-h">
+    <h2 id="offer-h">Start with a written diagnosis</h2>
+    <div class="offer">
+      <p class="price">$150</p>
+      <div>
+        <p>One failing workflow. Within 48 hours you get a document: the cause, a test that shows it, a fix plan and a fixed price for the fix.</p>
+        <p><strong>You pay after you have read it.</strong> If it does not find the cause, you pay nothing.</p>
+        <p>Send the workflow JSON (credentials stripped) and one sentence on what goes wrong.</p>
+      </div>
+    </div>
+    <p><a class="mail" id="mail" href="mailto:andrii@solurasystems.com?subject=n8n%20diagnosis">andrii@solurasystems.com</a></p>
+    <p class="note">I work in writing and with recorded screen videos instead of calls, so you can read and replay everything.</p>
+  </section>
+
+  <section aria-labelledby="sample-h">
+    <h2 id="sample-h">What a diagnosis looks like</h2>
+    <p>A one-page example built from a public n8n forum question (names removed): a webhook that receives the same request two or three times per click.</p>
+    <p><a href="diagnosis.html">Read the sample diagnosis</a></p>
+  </section>
+
+  <section aria-labelledby="proof-h">
+    <h2 id="proof-h">Proof: three workflows, tested in a real n8n</h2>
+    <p>Each runs in n8n 2.34.4 against a local stand-in for the real APIs. Then each safeguard was removed on purpose to check that the test notices.</p>
+    <table>
+      <thead><tr><th scope="col">Workflow</th><th scope="col">Scenarios</th><th scope="col">Safeguard removed → test result</th></tr></thead>
+      <tbody>
+        <tr><td><a href="https://github.com/marchikx/n8n-workflow-pack/blob/main/workflows/03_shopify_order_to_xero_invoice.json">Shopify order → Xero invoice, once</a></td><td>8</td><td>“already invoiced?” check: the same order made 3 invoices</td></tr>
+        <tr><td><a href="https://github.com/marchikx/n8n-workflow-pack/blob/main/workflows/02_form_lead_to_hubspot_no_duplicates.json">Form lead → HubSpot, no duplicate contacts</a></td><td>10</td><td>search before create: a phone-only lead became a second contact</td></tr>
+        <tr><td><a href="https://github.com/marchikx/n8n-workflow-pack/blob/main/workflows/01_gmail_to_sheets_and_drive.json">Gmail → Sheets + Drive, one row per email</a></td><td>9</td><td>“already in the sheet?” check: one email made 2 rows and 4 files</td></tr>
+      </tbody>
+    </table>
+    <p>Latest run: 31 of 31 checks pass (<a href="https://github.com/marchikx/n8n-workflow-pack/blob/main/evidence/run-2026-12-05T22-05-09-655Z.json">evidence file</a>). Code, tests and screen recordings: <a href="https://github.com/marchikx/n8n-workflow-pack">github.com/marchikx/n8n-workflow-pack</a>.</p>
+  </section>
+
+  <footer>
+    <p>Andrii, <a href="mailto:andrii@solurasystems.com">andrii@solurasystems.com</a></p>
+    <p><a href="https://community.n8n.io/u/marchik">Marchik on the n8n forum</a></p>
+  </footer>
+</main>
+<script>
+  // ?ref=forum → the email subject says where you came from
+  const ref = new URLSearchParams(location.search).get('ref');
+  if (ref && /^[a-z0-9-]{1,32}$/i.test(ref)) {
+    const a = document.getElementById('mail');
+    a.href = a.href + '%20(ref%3A%20' + encodeURIComponent(ref) + ')';
+    for (const l of document.querySelectorAll('a[href="diagnosis.html"]')) l.href = 'diagnosis.html?ref=' + encodeURIComponent(ref);
+  }
+</script>
+</body>
+</html>
