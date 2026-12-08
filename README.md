@@ -1,11 +1,12 @@
-# Three ready n8n workflows, tested end to end
+# Four ready n8n workflows, tested end to end
 
-The three automations clients ask for most often on freelance boards, built for n8n (tested on **n8n 2.34.4**), each with error handling, an automatic test and a short screen recording.
+The three automations clients ask for most often on freelance boards, plus the webhook guard behind all of them, built for n8n (tested on **n8n 2.34.4**), each with error handling, an automatic test and a short screen recording.
 
 | Workflow | What it does | Video |
 |---|---|---|
 | [`01_gmail_to_sheets_and_drive.json`](workflows/01_gmail_to_sheets_and_drive.json) | New Gmail email → one row in your Google Sheet (sender, subject, date, order number, amount) → every attachment saved to a Drive folder, its link written back to the row | [video](video/01_gmail_to_sheets_and_drive.mp4) |
 | [`02_form_lead_to_hubspot_no_duplicates.json`](workflows/02_form_lead_to_hubspot_no_duplicates.json) | Website form → HubSpot contact, matched by email **or** phone so the same person is never created twice; empty fields filled, existing values kept; the message added as a note | [video](video/02_form_lead_to_hubspot_no_duplicates.mp4) |
+| [`04_webhook_twice_one_action.json`](workflows/04_webhook_twice_one_action.json) | Any webhook → one action per event, even when the sender delivers it two or three times: answers the sender at once, takes the event id (or a fingerprint of the body), checks it against n8n's own dedup history, and sends the action with an `Idempotency-Key`; a failed action becomes an alert carrying the full payload | no video yet |
 | [`03_shopify_order_to_xero_invoice.json`](workflows/03_shopify_order_to_xero_invoice.json) | New Shopify order → Xero invoice, exactly once per order; products, discounts, shipping and tax copied over and the total checked against Shopify before and after | [video](video/03_shopify_order_to_xero_invoice.mp4) |
 
 All data in this repository is invented.
@@ -20,7 +21,7 @@ Every workflow follows the same three rules:
 
 ## Tested, not just described
 
-`test/run.mjs` starts a separate n8n on this computer, imports the workflows and runs **27 scenarios** against a local stand-in for the Google, HubSpot and Xero APIs (same paths and response shapes; `test/mock.mjs`). Nothing is sent to the internet.
+`test/run.mjs` starts a separate n8n on this computer, imports the workflows and runs **32 scenarios** against a local stand-in for the Google, HubSpot and Xero APIs and a plain receiving endpoint (same paths and response shapes; `test/mock.mjs`). Nothing is sent to the internet.
 
 | # | Scenario | Must happen |
 |---|---|---|
@@ -51,10 +52,15 @@ Every workflow follows the same three rules:
 | X6 | EU order, tax included, EUR | invoice marked tax-inclusive, total 65.00, billed to the company |
 | X7 | order without an email (POS / phone order) | invoice created without an empty `EmailAddress` |
 | X8 | Xero refuses the invoice (400: account code not valid) | alert says "refused", quotes Xero's reason, says to fix Settings |
+| W1 | the same event delivered 3 times | the action runs once; every delivery gets 200 |
+| W2 | a different event | its own action |
+| W3 | no event id; same body again, fields in another order | still one action (fingerprint of the sorted body) |
+| W4 | the receiver is down | 3 tries; alert says NOT done, names the event, carries the payload |
+| W5 | the action takes 6 s | the sender still gets 200 in under 2 s, action done once |
 
 Plus four checks of the setup itself: **T00** proves that every Code node in the tested version is byte-for-byte the one in the files you import; **T03** proves the files you import stop with "fill in …" until Settings is edited; T01–T02 import and start n8n.
 
-**Result (n8n 2.34.4, 2026-12-05): 31 of 31 checks pass** — [`evidence/run-2026-12-05T22-05-09-655Z.json`](evidence/run-2026-12-05T22-05-09-655Z.json).
+**Result (n8n 2.34.4, 2026-12-08): 36 of 36 checks pass** — [`evidence/run-2026-12-08T18-05-23-964Z.json`](evidence/run-2026-12-08T18-05-23-964Z.json). Before workflow 04 was added: 31 of 31 on 2026-12-05 ([`evidence/run-2026-12-05T22-05-09-655Z.json`](evidence/run-2026-12-05T22-05-09-655Z.json)).
 
 How it got there, kept honestly: the first run scored 21/23 (the "order number" pattern picked up the invoice number; fixed, [`evidence/run-2026-12-05T19-59-40-656Z.json`](evidence/run-2026-12-05T19-59-40-656Z.json)). Then two rounds of independent code review against the real APIs (6/10, then 7.5/10) found problems the stand-in could not show: Drive refuses a second parent folder, `USER_ENTERED` turns a `=` subject into a formula, HubSpot stores phones as typed, Xero refusals were reported as "did not answer". All were fixed and each got its own test (G8, G9, H8, H9, X7, X8, T03). An automated security review then flagged that the public form could write a stranger's email onto a contact matched only by phone; fixed, test H10.
 
@@ -65,6 +71,11 @@ How it got there, kept honestly: the first run scored 21/23 (the "order number" 
 | "Already in the sheet?" check | 25/30 | G2: the same email made 2 rows and 4 files |
 | HubSpot search before create | 28/30 | H3, H8: a phone-only lead became a second contact (a repeat by email was still caught by HubSpot's 409 answer: the second line of defence) |
 | "Already invoiced?" check + Idempotency-Key | 28/30 | X2: the same order made 3 invoices |
+| Workflow 04: "Seen this event before?" check (2026-12-08) | 33/36 | W1: one event delivered 3 times ran the action 3 times; W3 likewise |
+
+Each guard of workflow 03 alone (2026-12-08): with only the Idempotency-Key, X2 still made one invoice, but the create call went out 3 times and the stand-in's key memory caught the repeats; with only the "already invoiced?" lookup, one create call and one invoice. The stand-in remembers keys forever; how long Xero itself keeps them was not measured, which is why both guards stay. Evidence: [`run-mutant-key-only-*`](evidence/), [`run-mutant-lookup-only-*`](evidence/), [`run-mutant-no-webhook-dedup-*`](evidence/).
+
+Not covered for workflow 04: two copies arriving at the same instant with n8n running several executions in parallel (the test runs one at a time), and what happens when the dedup history (100,000 keys) fills up (the node then errors and the alert path fires; not tested).
 
 ## What differs between the tested version and the one you import
 

@@ -1,4 +1,4 @@
-// Builds three n8n workflows twice from ONE definition:
+// Builds four n8n workflows twice from ONE definition:
 //   ../workflows/*.json   - the version a client imports (native Gmail / Shopify triggers, real API hosts, n8n credentials)
 //   ../test/stand/*.json  - the version the test runs (same nodes and same code; the trigger is a webhook,
 //                           API hosts point to a local stand-in, no credentials)
@@ -546,7 +546,79 @@ return $input.all().map((it) => {
     "Build alert email": { main: [[conn("Email me the problem")]] },
   });
   const wf3 = wf("wfShopifyXero03", "Shopify order -> Xero invoice, once per order (totals checked, alerts)", nodes3, c3);
-  return { "01_gmail_to_sheets_and_drive.json": wf1, "02_form_lead_to_hubspot_no_duplicates.json": wf2, "03_shopify_order_to_xero_invoice.json": wf3 };
+  // =====================================================================================
+  // 04  Webhook delivered twice -> the action runs once
+  // =====================================================================================
+  const W4 = "a4";
+  const settings4 = `// THE ONLY NODE YOU NEED TO EDIT.
+const CFG = {
+  actionUrl: ${JSON.stringify(stand ? MOCK + "/action" : "PUT-YOUR-ACTION-URL")}, // where the one action goes (your CRM, invoicing, messaging API)
+  keyField: 'event_id',   // field in the body that names one event; empty = a fingerprint of the whole body is used
+  alertEmail: ${JSON.stringify(stand ? "ops@example.com" : "you@example.com")},
+};
+// Stops at once (red run in Executions) if the placeholders above were not replaced.
+const unset = Object.entries(CFG).filter(([, v]) => typeof v === 'string' && (v.startsWith('PUT-YOUR') || v === 'you@example.com'));
+if (unset.length) throw new Error('Settings (edit me): fill in ' + unset.map(([k]) => k).join(', '));
+return $input.all().map((i) => ({ json: { ...i.json, _cfg: CFG } }));`;
+  const key4 = `// One key per event. Order: the sender's own event id header, then the body field from Settings,
+// then a fingerprint of the body with keys sorted (so the same JSON in another key order is the same event).
+const cfg = $('Settings (edit me)').first().json._cfg;
+const h = $json.headers ?? {};
+const body = $json.body ?? {};
+const stable = (v) => Array.isArray(v) ? '[' + v.map(stable).join(',') + ']'
+  : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}' : JSON.stringify(v);
+// cyrb53: a 53-bit string hash, enough to tell webhook bodies apart; no crypto module needed in the Code node.
+const hash = (str) => { let h1 = 0xdeadbeef, h2 = 0x41c6ce57; for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909); h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36); };
+const fromHeader = h['x-event-id'] ?? h['idempotency-key'] ?? h['x-shopify-webhook-id'] ?? h['x-github-delivery'];
+const fromBody = cfg.keyField ? body[cfg.keyField] : undefined;
+const key = fromHeader ? 'h:' + fromHeader : fromBody !== undefined && fromBody !== null && String(fromBody) !== '' ? 'f:' + fromBody : 'b:' + hash(stable(body));
+return [{ json: { key, key_source: fromHeader ? 'header' : key.startsWith('f:') ? 'field' : 'fingerprint', payload: body } }];`;
+  const explain4 = `// Turns a failure into one plain-English alert. The full payload goes into the email, so nothing is lost.
+const k = $('Delivery key').first().json;
+const err = $json.error?.message ?? $json.error ?? '';
+const atAction = $prevNode.name === 'Do the action (once)';
+return [{ json: {
+  kind: atAction ? 'action failed' : 'duplicate check failed',
+  ref: k.key,
+  message: atAction
+    ? 'The action for event ' + k.key + ' failed after 3 tries, so it is NOT done. This event is already marked as received, so a re-sent copy will be skipped: re-send it by hand from the payload below. The call carries Idempotency-Key ' + k.key + ', so a receiver that supports it will not do it twice.'
+    : 'The duplicate check could not run for event ' + k.key + ', so nothing was done. Usually the history is full: raise History Size in the node "Seen this event before?".',
+  detail: String(err).slice(0, 300) + '\\nPayload: ' + JSON.stringify(k.payload),
+} }];`;
+  const c4 = {};
+  const nodes4 = [
+    { id: uid(W4, 1), name: "Incoming webhook", type: "n8n-nodes-base.webhook", typeVersion: 2, position: [-220, 0], webhookId: uid("b4", 1),
+      notes: "Answers 200 the moment the request arrives, so the sender does not time out and send it again. Work continues after the answer.",
+      parameters: { httpMethod: "POST", path: "event-in", responseMode: "onReceived", options: {} } },
+    code(uid(W4, 2), "Settings (edit me)", [0, 0], settings4),
+    code(uid(W4, 3), "Delivery key", [220, 0], key4),
+    { id: uid(W4, 4), name: "Seen this event before?", type: "n8n-nodes-base.removeDuplicates", typeVersion: 2, position: [440, 0],
+      parameters: { operation: "removeItemsSeenInPreviousExecutions", logic: "removeItemsWithAlreadySeenKeyValues", dedupeValue: "={{ $json.key }}", options: { scope: "workflow", historySize: 100000 } },
+      onError: "continueErrorOutput",
+      notes: "Keeps every key in n8n's own database. A key seen before: the item stops here, the run ends green with nothing done." },
+    { id: uid(W4, 5), name: "Do the action (once)", type: "n8n-nodes-base.httpRequest", typeVersion: 4.2, position: [660, -100],
+      parameters: { method: "POST", url: "={{ $('Settings (edit me)').first().json._cfg.actionUrl }}", authentication: "none",
+        sendHeaders: true, headerParameters: { parameters: [{ name: "Idempotency-Key", value: "={{ $json.key }}" }] },
+        sendBody: true, contentType: "json", specifyBody: "json", jsonBody: "={{ JSON.stringify($json.payload) }}", options: { timeout: 30000 } },
+      ...retry(3, "continueErrorOutput"),
+      notes: "Replace with your own node (CRM, invoice, message) or add your credential here. Keep the Idempotency-Key header if the receiver supports one." },
+    code(uid(W4, 6), "Explain problem", [880, 160], explain4),
+    code(uid(W4, 7), "Build alert email", [1100, 160], alertEmailCode("Webhook-once automation")),
+    gmailSend(uid(W4, 8), [1320, 160]),
+  ];
+  Object.assign(c4, {
+    "Incoming webhook": { main: [[conn("Settings (edit me)")]] },
+    "Settings (edit me)": { main: [[conn("Delivery key")]] },
+    "Delivery key": { main: [[conn("Seen this event before?")]] },
+    "Seen this event before?": { main: [[conn("Do the action (once)")], [conn("Explain problem")]] },
+    "Do the action (once)": { main: [[], [conn("Explain problem")]] },
+    "Explain problem": { main: [[conn("Build alert email")]] },
+    "Build alert email": { main: [[conn("Email me the problem")]] },
+  });
+  const wf4 = wf("wfWebhookOnce04", "Webhook delivered twice -> the action runs once (key check, alerts)", nodes4, c4);
+  return { "01_gmail_to_sheets_and_drive.json": wf1, "02_form_lead_to_hubspot_no_duplicates.json": wf2, "03_shopify_order_to_xero_invoice.json": wf3, "04_webhook_twice_one_action.json": wf4 };
 }
 
 export function buildAll() {

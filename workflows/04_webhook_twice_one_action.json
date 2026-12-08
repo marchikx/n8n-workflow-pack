@@ -1,0 +1,255 @@
+{
+  "id": "wfWebhookOnce04",
+  "name": "Webhook delivered twice -> the action runs once (key check, alerts)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "nodes": [
+    {
+      "id": "a4000000-0000-4000-8000-000000000001",
+      "name": "Incoming webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -220,
+        0
+      ],
+      "webhookId": "b4000000-0000-4000-8000-000000000001",
+      "notes": "Answers 200 the moment the request arrives, so the sender does not time out and send it again. Work continues after the answer.",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "event-in",
+        "responseMode": "onReceived",
+        "options": {}
+      }
+    },
+    {
+      "id": "a4000000-0000-4000-8000-000000000002",
+      "name": "Settings (edit me)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// THE ONLY NODE YOU NEED TO EDIT.\nconst CFG = {\n  actionUrl: \"PUT-YOUR-ACTION-URL\", // where the one action goes (your CRM, invoicing, messaging API)\n  keyField: 'event_id',   // field in the body that names one event; empty = a fingerprint of the whole body is used\n  alertEmail: \"you@example.com\",\n};\n// Stops at once (red run in Executions) if the placeholders above were not replaced.\nconst unset = Object.entries(CFG).filter(([, v]) => typeof v === 'string' && (v.startsWith('PUT-YOUR') || v === 'you@example.com'));\nif (unset.length) throw new Error('Settings (edit me): fill in ' + unset.map(([k]) => k).join(', '));\nreturn $input.all().map((i) => ({ json: { ...i.json, _cfg: CFG } }));"
+      }
+    },
+    {
+      "id": "a4000000-0000-4000-8000-000000000003",
+      "name": "Delivery key",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// One key per event. Order: the sender's own event id header, then the body field from Settings,\n// then a fingerprint of the body with keys sorted (so the same JSON in another key order is the same event).\nconst cfg = $('Settings (edit me)').first().json._cfg;\nconst h = $json.headers ?? {};\nconst body = $json.body ?? {};\nconst stable = (v) => Array.isArray(v) ? '[' + v.map(stable).join(',') + ']'\n  : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}' : JSON.stringify(v);\n// cyrb53: a 53-bit string hash, enough to tell webhook bodies apart; no crypto module needed in the Code node.\nconst hash = (str) => { let h1 = 0xdeadbeef, h2 = 0x41c6ce57; for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }\n  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909); h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);\n  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36); };\nconst fromHeader = h['x-event-id'] ?? h['idempotency-key'] ?? h['x-shopify-webhook-id'] ?? h['x-github-delivery'];\nconst fromBody = cfg.keyField ? body[cfg.keyField] : undefined;\nconst key = fromHeader ? 'h:' + fromHeader : fromBody !== undefined && fromBody !== null && String(fromBody) !== '' ? 'f:' + fromBody : 'b:' + hash(stable(body));\nreturn [{ json: { key, key_source: fromHeader ? 'header' : key.startsWith('f:') ? 'field' : 'fingerprint', payload: body } }];"
+      }
+    },
+    {
+      "id": "a4000000-0000-4000-8000-000000000004",
+      "name": "Seen this event before?",
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "operation": "removeItemsSeenInPreviousExecutions",
+        "logic": "removeItemsWithAlreadySeenKeyValues",
+        "dedupeValue": "={{ $json.key }}",
+        "options": {
+          "scope": "workflow",
+          "historySize": 100000
+        }
+      },
+      "onError": "continueErrorOutput",
+      "notes": "Keeps every key in n8n's own database. A key seen before: the item stops here, the run ends green with nothing done."
+    },
+    {
+      "id": "a4000000-0000-4000-8000-000000000005",
+      "name": "Do the action (once)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        -100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Settings (edit me)').first().json._cfg.actionUrl }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.key }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "onError": "continueErrorOutput",
+      "notes": "Replace with your own node (CRM, invoice, message) or add your credential here. Keep the Idempotency-Key header if the receiver supports one."
+    },
+    {
+      "id": "a4000000-0000-4000-8000-000000000006",
+      "name": "Explain problem",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        160
+      ],
+      "parameters": {
+        "jsCode": "// Turns a failure into one plain-English alert. The full payload goes into the email, so nothing is lost.\nconst k = $('Delivery key').first().json;\nconst err = $json.error?.message ?? $json.error ?? '';\nconst atAction = $prevNode.name === 'Do the action (once)';\nreturn [{ json: {\n  kind: atAction ? 'action failed' : 'duplicate check failed',\n  ref: k.key,\n  message: atAction\n    ? 'The action for event ' + k.key + ' failed after 3 tries, so it is NOT done. This event is already marked as received, so a re-sent copy will be skipped: re-send it by hand from the payload below. The call carries Idempotency-Key ' + k.key + ', so a receiver that supports it will not do it twice.'\n    : 'The duplicate check could not run for event ' + k.key + ', so nothing was done. Usually the history is full: raise History Size in the node \"Seen this event before?\".',\n  detail: String(err).slice(0, 300) + '\\nPayload: ' + JSON.stringify(k.payload),\n} }];"
+      }
+    },
+    {
+      "id": "a4000000-0000-4000-8000-000000000007",
+      "name": "Build alert email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        160
+      ],
+      "parameters": {
+        "jsCode": "// One e-mail per problem, sent with the Gmail API. Text only, so it reads well on a phone.\nconst cfg = $('Settings (edit me)').first().json._cfg;\nconst b64 = (s) => Buffer.from(s, 'utf8').toString('base64');\nconst b64url = (s) => b64(s).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');\nreturn $input.all().map((it) => {\n  const p = it.json;\n  const subject = \"Webhook-once automation\" + ': ' + p.kind;\n  const body = p.message + '\\n\\nReference: ' + (p.ref || '-') + '\\nDetails: ' + (p.detail || '-') + '\\nTime (UTC): ' + new Date().toISOString();\n  const mime = ['To: ' + cfg.alertEmail, 'Subject: =?UTF-8?B?' + b64(subject) + '?=', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', '', body].join('\\r\\n');\n  return { json: { kind: p.kind, ref: p.ref, raw: b64url(mime) } };\n});"
+      }
+    },
+    {
+      "id": "a4000000-0000-4000-8000-000000000008",
+      "name": "Email me the problem",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        160
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ raw: $json.raw }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "onError": "continueRegularOutput",
+      "notes": "Last line of defence: if even this fails, the run is still kept in n8n's Executions list."
+    }
+  ],
+  "connections": {
+    "Incoming webhook": {
+      "main": [
+        [
+          {
+            "node": "Settings (edit me)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings (edit me)": {
+      "main": [
+        [
+          {
+            "node": "Delivery key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delivery key": {
+      "main": [
+        [
+          {
+            "node": "Seen this event before?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Seen this event before?": {
+      "main": [
+        [
+          {
+            "node": "Do the action (once)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Explain problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Do the action (once)": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Explain problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Explain problem": {
+      "main": [
+        [
+          {
+            "node": "Build alert email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build alert email": {
+      "main": [
+        [
+          {
+            "node": "Email me the problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {}
+}

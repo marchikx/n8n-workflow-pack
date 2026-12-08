@@ -24,6 +24,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MUTANTS = {
   "no-sheet-dedup": (set) => { const w = set["01_gmail_to_sheets_and_drive.json"]; w.connections["Already in the sheet?"].main[0] = [{ node: "Restore email", type: "main", index: 0 }]; },
   "no-crm-search": (set) => { const w = set["02_form_lead_to_hubspot_no_duplicates.json"]; w.nodes.find((n) => n.name === "Decide").parameters.jsCode = w.nodes.find((n) => n.name === "Decide").parameters.jsCode.replace("const match = byEmail ?? byPhone ?? null;", "const match = null;"); },
+  "no-webhook-dedup": (set) => { const w = set["04_webhook_twice_one_action.json"]; w.connections["Delivery key"].main[0] = [{ node: "Do the action (once)", type: "main", index: 0 }]; },
+  // Each guard alone (asked on the forum, topic 334578): X2 should still make one invoice with only one of the two guards left.
+  "key-only": (set) => { const w = set["03_shopify_order_to_xero_invoice.json"]; w.connections["Already invoiced?"].main[0] = [{ node: "Create invoice in Xero", type: "main", index: 0 }]; },
+  "lookup-only": (set) => { const w = set["03_shopify_order_to_xero_invoice.json"]; w.nodes.find((n) => n.name === "Create invoice in Xero").parameters.headerParameters.parameters.pop(); },
   "no-invoice-check": (set) => { const w = set["03_shopify_order_to_xero_invoice.json"]; w.connections["Already invoiced?"].main[0] = [{ node: "Create invoice in Xero", type: "main", index: 0 }]; w.nodes.find((n) => n.name === "Create invoice in Xero").parameters.headerParameters.parameters.pop(); },
 };
 
@@ -86,7 +90,7 @@ try {
     const js = w.nodes.find((n) => n.name === "Settings (edit me)").parameters.jsCode;
     try { new Function("$input", js)({ all: () => [{ json: {} }] }); return "ran"; } catch (e) { return String(e.message).slice(0, 80); }
   });
-  record("T03 unedited Settings stops the client version with 'fill in ...' (all 3 workflows)", guards.every((g) => g.startsWith("Settings (edit me): fill in")), guards);
+  record("T03 unedited Settings stops the client version with 'fill in ...' (all 4 workflows)", guards.every((g) => g.startsWith("Settings (edit me): fill in")), guards);
   if (MUTANT) { MUTANTS[MUTANT](built.stand); console.log(`*** MUTANT: ${MUTANT}`); }
 
   fs.rmSync(N8N_DIR, { recursive: true, force: true }); fs.mkdirSync(N8N_DIR, { recursive: true });
@@ -98,7 +102,7 @@ try {
   cli(["import:credentials", `--input="${credFile}"`]);
   cli(["import:workflow", "--separate", `--input="${WF_TMP}"`]);
   for (const w of Object.values(built.stand)) cli(["publish:workflow", `--id=${w.id}`]);
-  record("T01 import + publish 3 workflows and 1 credential", true, `${Math.round((Date.now() - t0) / 1000)} s`);
+  record("T01 import + publish 4 workflows and 1 credential", true, `${Math.round((Date.now() - t0) / 1000)} s`);
 
   await mock.listen(MOCK_PORT);
   const log = fs.openSync(logFile, "w");
@@ -307,8 +311,49 @@ try {
     !S.invoices.some((i) => i.Reference === "#1007") && /Xero refused/.test(x8.body) && /Xero says: Account code/.test(x8.body) && /Account code '200' is not a valid code/.test(x8.body) && !/did not answer/.test(x8.body),
     { mail: String(x8.body).slice(0, 400) });
 
+  // ===================== 04 Webhook delivered twice -> one action =====================
+  const ev4 = (id, extra = {}) => ({ event_id: id, type: "order.paid", order: 1042, total: "77.50", ...extra });
+  const timed = async (body, headers) => { const t = Date.now(); const r = await post("event-in", body, headers); return { ...r, ms: Date.now() - t }; };
+  const a0 = S.actions.length, mail0 = S.mails.length;
+  const w1 = [];
+  for (let i = 0; i < 3; i++) { w1.push(await timed(ev4("evt_1042"))); await sleep(600); }
+  await until(() => S.actions.length > a0); await settle(); await settle();
+  record("W1 the same event delivered 3 times (sender retries) -> the action runs once, every delivery gets 200",
+    S.actions.length - a0 === 1 && S.actions.at(-1)?.key === "f:evt_1042" && w1.every((r) => r.status === 200) && S.mails.length === mail0,
+    { actions: S.actions.length - a0, statuses: w1.map((r) => r.status), key: S.actions.at(-1)?.key });
+
+  await post("event-in", ev4("evt_1043", { order: 1043 }));
+  await until(() => S.actions.length - a0 >= 2); await settle();
+  record("W2 a different event -> its own action (the check does not swallow new events)", S.actions.length - a0 === 2 && S.actions.at(-1)?.body?.order === 1043, { actions: S.actions.length - a0 });
+
+  const a3 = S.actions.length;
+  await post("event-in", { order: 2001, total: "10.00", customer: { email: "a@example.com", name: "Ann" } });
+  await until(() => S.actions.length > a3); await settle();
+  await post("event-in", { customer: { name: "Ann", email: "a@example.com" }, total: "10.00", order: 2001 });
+  await settle(); await settle();
+  record("W3 no event id; the same body again with its fields in another order -> still one action (fingerprint of the sorted body)",
+    S.actions.length - a3 === 1 && String(S.actions.at(-1)?.key).startsWith("b:"), { actions: S.actions.length - a3, key: S.actions.at(-1)?.key });
+
+  S.fail.action = true;
+  const m4 = S.mails.length, tries4 = S.calls.filter((c) => c === "POST /action").length;
+  await post("event-in", ev4("evt_1044", { order: 1044 }));
+  await until(() => S.mails.length > m4, 45000); await settle();
+  S.fail.action = false;
+  const w4 = S.mails.at(-1) ?? {};
+  record("W4 the receiver is down -> 3 tries, then an alert that says NOT done, names the event and carries the full payload (nothing lost silently)",
+    S.calls.filter((c) => c === "POST /action").length - tries4 === 3 && /action failed/.test(w4.subject) && /NOT done/.test(w4.body) && /evt_1044/.test(w4.body) && /"order":1044/.test(w4.body),
+    { tries: S.calls.filter((c) => c === "POST /action").length - tries4, subject: w4.subject });
+
+  S.fail.actionDelayMs = 6000;
+  const a5 = S.actions.length;
+  const w5 = await timed(ev4("evt_1045", { order: 1045 }));
+  await until(() => S.actions.length > a5, 30000); await settle();
+  S.fail.actionDelayMs = 0;
+  record("W5 the action takes 6 s -> the sender still gets 200 in under 2 s (why it stops re-sending), and the action is still done once",
+    w5.status === 200 && w5.ms < 2000 && S.actions.length - a5 === 1, { answer_ms: w5.ms, actions: S.actions.length - a5 });
+
   const ev = { ran_at: new Date().toISOString(), n8n_version: cli(["--version"]).trim().split(/\s+/).pop(), mutant: MUTANT || null, results,
-    final_state: { sheet_rows: S.sheets.Emails?.length, invoices: S.invoices.map((i) => ({ ref: i.Reference, total: i.Total })) } };
+    final_state: { actions_04: S.actions.length, sheet_rows: S.sheets.Emails?.length, invoices: S.invoices.map((i) => ({ ref: i.Reference, total: i.Total })) } };
   fs.mkdirSync(EVIDENCE, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const file = path.join(EVIDENCE, `run-${MUTANT ? `mutant-${MUTANT}-` : ""}${stamp}.json`);

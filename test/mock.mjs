@@ -4,13 +4,13 @@ import { createServer } from "node:http";
 
 export function createMock() {
   const s = {
-    calls: [], urls: [], sheets: {}, files: {}, mails: [], contacts: [], notes: [], invoices: [], idem: {},
-    fail: { sheetsAppend: 0, sheetsRead: 0, uploadNamesWith: "", hubspot: false, hubspotConflictOnce: false, xero: false, xeroReject: false, phoneIndex400: false },
+    calls: [], urls: [], sheets: {}, files: {}, mails: [], contacts: [], notes: [], invoices: [], idem: {}, actions: [],
+    fail: { sheetsAppend: 0, sheetsRead: 0, uploadNamesWith: "", hubspot: false, hubspotConflictOnce: false, xero: false, xeroReject: false, phoneIndex400: false, action: false, actionDelayMs: 0 },
     nextId: 1,
   };
   const reset = () => {
-    Object.assign(s, { calls: [], urls: [], sheets: {}, files: {}, mails: [], contacts: [], notes: [], invoices: [], idem: {}, nextId: 1 });
-    s.fail = { sheetsAppend: 0, sheetsRead: 0, uploadNamesWith: "", hubspot: false, hubspotConflictOnce: false, xero: false, xeroReject: false, phoneIndex400: false };
+    Object.assign(s, { calls: [], urls: [], sheets: {}, files: {}, mails: [], contacts: [], notes: [], invoices: [], idem: {}, actions: [], nextId: 1 });
+    s.fail = { sheetsAppend: 0, sheetsRead: 0, uploadNamesWith: "", hubspot: false, hubspotConflictOnce: false, xero: false, xeroReject: false, phoneIndex400: false, action: false, actionDelayMs: 0 };
   };
   const count = (re) => s.calls.filter((c) => re.test(c)).length;
   const tab = (name) => (s.sheets[name] ??= []);
@@ -120,6 +120,12 @@ export function createMock() {
           if (key) s.idem[key] = resp;
           return json(200, resp);
         }
+      }
+      // ---- the one action of workflow 04 (a naive receiver: it does NOT de-duplicate, like most CRMs and messaging APIs) ----
+      if (req.method === "POST" && p === "/action") {
+        if (s.fail.action) return json(503, { error: "Service Unavailable" });
+        const done = () => { s.actions.push({ key: req.headers["idempotency-key"], body }); json(200, { ok: true, n: s.actions.length }); };
+        return s.fail.actionDelayMs ? setTimeout(done, s.fail.actionDelayMs) : done();
       }
       json(404, { error: `mock: no route for ${req.method} ${p}` });
     });
