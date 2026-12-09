@@ -28,6 +28,8 @@ const MUTANTS = {
   // Each guard alone (asked on the forum, topic 334578): X2 should still make one invoice with only one of the two guards left.
   "key-only": (set) => { const w = set["03_shopify_order_to_xero_invoice.json"]; w.connections["Already invoiced?"].main[0] = [{ node: "Create invoice in Xero", type: "main", index: 0 }]; },
   "lookup-only": (set) => { const w = set["03_shopify_order_to_xero_invoice.json"]; w.nodes.find((n) => n.name === "Create invoice in Xero").parameters.headerParameters.parameters.pop(); },
+  // Workflow 03 without the "changed since invoiced?" check: an edited order must make X9 go red.
+  "no-change-check": (set) => { const w = set["03_shopify_order_to_xero_invoice.json"]; w.connections["Not invoiced yet?"].main[1] = []; },
   "no-invoice-check": (set) => { const w = set["03_shopify_order_to_xero_invoice.json"]; w.connections["Already invoiced?"].main[0] = [{ node: "Create invoice in Xero", type: "main", index: 0 }]; w.nodes.find((n) => n.name === "Create invoice in Xero").parameters.headerParameters.parameters.pop(); },
 };
 
