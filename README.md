@@ -6,10 +6,8 @@ The three automations clients ask for most often on freelance boards, plus the w
 |---|---|---|
 | [`01_gmail_to_sheets_and_drive.json`](workflows/01_gmail_to_sheets_and_drive.json) | New Gmail email → one row in your Google Sheet (sender, subject, date, order number, amount) → every attachment saved to a Drive folder, its link written back to the row | [video](video/01_gmail_to_sheets_and_drive.mp4) |
 | [`02_form_lead_to_hubspot_no_duplicates.json`](workflows/02_form_lead_to_hubspot_no_duplicates.json) | Website form → HubSpot contact, matched by email **or** phone so the same person is never created twice; empty fields filled, existing values kept; the message added as a note | [video](video/02_form_lead_to_hubspot_no_duplicates.mp4) |
-| [`04_webhook_twice_one_action.json`](workflows/04_webhook_twice_one_action.json) | Any webhook → one action per event, even when the sender delivers it two or three times: answers the sender at once, takes the event id (or a fingerprint of the body), checks it against n8n's own dedup history, and sends the action with an `Idempotency-Key`; a failed action becomes an alert carrying the full payload | no video yet |
+| [`04_webhook_twice_one_action.json`](workflows/04_webhook_twice_one_action.json) | Any webhook → one action per event, even when the sender delivers it two or three times: answers the sender at once, takes the event id (or a fingerprint of the body), checks it against n8n's own dedup history, and sends the action with an `Idempotency-Key`; a failed action becomes an alert carrying the full payload | — |
 | [`03_shopify_order_to_xero_invoice.json`](workflows/03_shopify_order_to_xero_invoice.json) | New Shopify order → Xero invoice, exactly once per order; products, discounts, shipping and tax copied over and the total checked against Shopify before and after | [video](video/03_shopify_order_to_xero_invoice.mp4) |
-
-All data in this repository is invented.
 
 ## What "error handling" means here
 
