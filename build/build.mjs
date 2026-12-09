@@ -436,6 +436,7 @@ const CFG = {
   dueDays: 14,
   skipTestOrders: true,
   onlyPaid: false,              // true = invoice only orders already marked paid
+  invoiceOrdersFrom: ${JSON.stringify(stand ? "2026-12-06" : "PUT-YOUR-GO-LIVE-DATE")}, // YYYY-MM-DD; edits of older orders never create invoices
   alertEmail: ${JSON.stringify(stand ? "ops@example.com" : "you@example.com")},
 };
 // Stops at once (red run in Executions) if the placeholders above were not replaced.
@@ -479,7 +480,10 @@ const c = o.customer ?? {}, b = o.billing_address ?? {};
 const name = b.company || [c.first_name ?? b.first_name, c.last_name ?? b.last_name].filter(Boolean).join(' ') || o.email || 'Shopify customer';
 const date = String(o.created_at ?? new Date().toISOString()).slice(0, 10);
 const due = new Date(Date.parse(date) + cfg.dueDays * 86400000).toISOString().slice(0, 10);
-return [{ json: { outcome: 'invoice', ref, order_total: total, is_update: isUpdate, idempotency_key: 'shopify-order-' + o.id,
+// An edit may create the missing invoice (paid later, missed create event), but not for orders placed before
+// go-live: those were invoiced some other way. Their edits are still checked against an existing invoice.
+const mayCreate = !isUpdate || date >= cfg.invoiceOrdersFrom;
+return [{ json: { outcome: 'invoice', ref, order_total: total, may_create: mayCreate, idempotency_key: 'shopify-order-' + o.id,
   invoice: { Type: 'ACCREC', Contact: { Name: name, ...((o.email || c.email) ? { EmailAddress: o.email || c.email } : {}) }, Date: date, DueDate: due, Reference: ref,
     CurrencyCode: o.currency, LineAmountTypes: o.taxes_included ? 'Inclusive' : 'Exclusive', Status: cfg.invoiceStatus,
     LineItems: lines.map(({ _net, ...l }) => l) } } }];`;
@@ -494,8 +498,13 @@ return [{ json: { kind: 'invoice total differs', ref: want.ref,
 const want = $('Order to invoice').first().json;
 const found = $json.Invoices ?? [];
 const inv = found.find((i) => !['VOIDED', 'DELETED'].includes(i.Status)) ?? found[0];
-if (!inv) return []; // an edit of an order this automation never invoiced (placed before it was switched on): leave it alone
+if (!inv) return []; // an edit of an order placed before go-live and never invoiced here: leave it alone
 if (Math.abs(Number(inv.Total) - want.order_total) <= 0.01) return [];
+// One alert per mismatch: later updates (fulfilment, tags) of the same order must not repeat it.
+const sent = $getWorkflowStaticData('global');
+const key = 'mismatch ' + want.ref + ' ' + inv.Total + ' -> ' + want.order_total;
+if (sent[key]) return [];
+sent[key] = new Date().toISOString();
 return [{ json: { kind: 'order changed after invoicing', ref: want.ref,
   message: 'Order ' + want.ref + ' changed after it was invoiced: the Shopify total is now ' + want.order_total + ', Xero invoice ' + (inv.InvoiceNumber ?? inv.InvoiceID ?? '?') + ' (' + (inv.Status ?? '?') + ') is ' + inv.Total + '. Nothing was changed in Xero: edit the draft, or raise a credit note if it is already approved.',
   detail: 'InvoiceID ' + (inv.InvoiceID ?? '-') } }];`;
@@ -544,8 +553,8 @@ return $input.all().map((it) => {
     http(uid(W3, 7), "Already invoiced?", [660, -100], { method: "GET", cred: "xeroOAuth2Api", url: `=${X}/api.xro/2.0/Invoices`,
       query: [["where", "={{ 'Reference==\"' + $json.ref + '\"' }}"]], headers: xh(), extra: { ...retry(3, "continueErrorOutput"), notes: "Shopify can send the same order twice; this check makes sure it is invoiced once." } }),
     iff(uid(W3, 8), "Not invoiced yet?", [880, -100], [cond(uid("c3", 3), "={{ ($json.Invoices ?? []).length }}", { type: "number", operation: "equals" }, 0),
-      cond(uid("c3", 4), "={{ $('Order to invoice').first().json.is_update }}", { type: "boolean", operation: "false", singleValue: true })],
-      { notes: "true = a new order with no invoice. false = already invoiced, or an edit: checked against the invoice, never invoiced from here." }),
+      cond(uid("c3", 4), "={{ $('Order to invoice').first().json.may_create }}", isTrue)],
+      { notes: "true = no invoice yet: a new order, or one placed after go-live that is first seen as an edit (paid later, missed create). false = already invoiced (the total is checked), or an edit of an order placed before go-live (left alone)." }),
     code(uid(W3, 18), "Changed since invoiced?", [1100, -20], changed3),
     http(uid(W3, 9), "Create invoice in Xero", [1100, -200], { method: "PUT", cred: "xeroOAuth2Api", url: `=${X}/api.xro/2.0/Invoices`,
       headers: xh([["Idempotency-Key", "={{ $('Order to invoice').first().json.idempotency_key }}"]]),
