@@ -9,6 +9,10 @@ The three automations clients ask for most often on freelance boards, plus the w
 | [`04_webhook_twice_one_action.json`](workflows/04_webhook_twice_one_action.json) | Any webhook → one action per event, even when the sender delivers it two or three times: answers the sender at once, takes the event id (or a fingerprint of the body), checks it against n8n's own dedup history, and sends the action with an `Idempotency-Key`; a failed action becomes an alert carrying the full payload | — |
 | [`03_shopify_order_to_xero_invoice.json`](workflows/03_shopify_order_to_xero_invoice.json) | New Shopify order → Xero invoice, exactly once per order; products, discounts, shipping and tax copied over and the total checked against Shopify before and after | [video](video/03_shopify_order_to_xero_invoice.mp4) |
 
+**Discussed on the n8n community forum** (author: [Marchik](https://community.n8n.io/u/marchik)):
+- [Shopify order → Xero invoice: no duplicates in my tests, and a stop when the totals don't add up](https://community.n8n.io/t/334578)
+- [Handing an n8n workflow to a client: what breaks after import](https://community.n8n.io/t/334608) (reply)
+
 ## What "error handling" means here
 
 Every workflow follows the same three rules:
