@@ -330,6 +330,12 @@ try {
     U9.status === 200 && inv1008.length === 1 && inv1008[0].Total === 77.5 && S.mails.length === m9 + 1 && /changed after invoicing/.test(x9.subject) && /#1008/.test(x9.body) && /96\.8/.test(x9.body) && /77\.5/.test(x9.body),
     { http: U9.status, invoices: inv1008.length, alerts: S.mails.length - m9, mail: String(x9.body).slice(0, 300) });
 
+  const m13 = S.mails.length;
+  await post("test-order-updated", { ...edited, fulfillment_status: "fulfilled" });
+  await settle(); await settle();
+  record("X13 another update while the same mismatch is still open (77.50 vs 96.80) -> no second alert",
+    S.mails.length === m13 && S.invoices.filter((i) => i.Reference === "#1008").length === 1, { alerts: S.mails.length - m13 });
+
   const m10 = S.mails.length, n10 = S.invoices.length;
   await post("test-order-updated", order(1001, { fulfillment_status: "fulfilled" }));
   await settle(); await settle();
@@ -339,8 +345,15 @@ try {
   const m11 = S.mails.length, n11 = S.invoices.length;
   await post("test-order-updated", order(1009));
   await settle(); await settle();
-  record("X11 update for an order that was never invoiced (placed before the automation was on) -> no invoice created, no alert",
+  record("X11 update for an order placed before the go-live date in Settings, never invoiced -> no invoice created, no alert",
     S.invoices.length === n11 && !S.invoices.some((i) => i.Reference === "#1009") && S.mails.length === m11, { invoices: S.invoices.length - n11, alerts: S.mails.length - m11 });
+
+  // X12: an order placed after go-live whose first event is an update (paid later with onlyPaid on, or the create event was missed)
+  const m12 = S.mails.length;
+  await post("test-order-updated", order(1010, { created_at: "2026-12-07T10:00:00-05:00" }));
+  await until(() => S.invoices.some((i) => i.Reference === "#1010")); await settle();
+  record("X12 order placed after go-live, first seen as an update (paid later / create event missed) -> invoiced once, no alert",
+    S.invoices.filter((i) => i.Reference === "#1010").length === 1 && S.mails.length === m12, { invoices: S.invoices.filter((i) => i.Reference === "#1010").length, alerts: S.mails.length - m12 });
 
   // ===================== 04 Webhook delivered twice -> one action =====================
   const ev4 = (id, extra = {}) => ({ event_id: id, type: "order.paid", order: 1042, total: "77.50", ...extra });
