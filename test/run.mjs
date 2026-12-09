@@ -311,6 +311,35 @@ try {
     !S.invoices.some((i) => i.Reference === "#1007") && /Xero refused/.test(x8.body) && /Xero says: Account code/.test(x8.body) && /Account code '200' is not a valid code/.test(x8.body) && !/did not answer/.test(x8.body),
     { mail: String(x8.body).slice(0, 400) });
 
+  // X9-X11: the order is edited in Shopify after its invoice exists (orders/updated).
+  await post("test-order", order(1008));
+  await until(() => S.invoices.some((i) => i.Reference === "#1008")); await settle();
+  // Mug quantity 2 -> 3: 54 - 3.60 + 32 + 7.95 = 90.35 net; tax 3.89 + 2.56; total 96.80
+  const edited = order(1008, { line_items: [
+    { title: "Ceramic Mug", variant_title: "Blue", sku: "MUG-B", quantity: 3, price: "18.00", discount_allocations: [{ amount: "3.60" }], tax_lines: [{ price: "3.89", rate: 0.08 }] },
+    { title: "Coffee Beans 1kg", sku: "BEAN-1", quantity: 1, price: "32.00", discount_allocations: [], tax_lines: [{ price: "2.56", rate: 0.08 }] },
+  ], total_price: "96.80" });
+  const m9 = S.mails.length;
+  const U9 = await post("test-order-updated", edited);
+  await until(() => S.mails.length > m9, 45000); await settle();
+  const x9 = S.mails.at(-1) ?? {};
+  const inv1008 = S.invoices.filter((i) => i.Reference === "#1008");
+  record("X9 order edited after invoicing (total 77.50 -> 96.80) -> no second invoice, invoice left as is, alert names the order and both totals",
+    U9.status === 200 && inv1008.length === 1 && inv1008[0].Total === 77.5 && S.mails.length === m9 + 1 && /changed after invoicing/.test(x9.subject) && /#1008/.test(x9.body) && /96\.8/.test(x9.body) && /77\.5/.test(x9.body),
+    { http: U9.status, invoices: inv1008.length, alerts: S.mails.length - m9, mail: String(x9.body).slice(0, 300) });
+
+  const m10 = S.mails.length, n10 = S.invoices.length;
+  await post("test-order-updated", order(1001, { fulfillment_status: "fulfilled" }));
+  await settle(); await settle();
+  record("X10 update that does not change the total (fulfilled) -> no alert, no invoice",
+    S.mails.length === m10 && S.invoices.length === n10, { alerts: S.mails.length - m10, invoices: S.invoices.length - n10 });
+
+  const m11 = S.mails.length, n11 = S.invoices.length;
+  await post("test-order-updated", order(1009));
+  await settle(); await settle();
+  record("X11 update for an order that was never invoiced (placed before the automation was on) -> no invoice created, no alert",
+    S.invoices.length === n11 && !S.invoices.some((i) => i.Reference === "#1009") && S.mails.length === m11, { invoices: S.invoices.length - n11, alerts: S.mails.length - m11 });
+
   // ===================== 04 Webhook delivered twice -> one action =====================
   const ev4 = (id, extra = {}) => ({ event_id: id, type: "order.paid", order: 1042, total: "77.50", ...extra });
   const timed = async (body, headers) => { const t = Date.now(); const r = await post("event-in", body, headers); return { ...r, ms: Date.now() - t }; };
