@@ -25,6 +25,35 @@
       }
     },
     {
+      "id": "a3000000-0000-4000-8000-000000000015",
+      "name": "Shopify: order updated",
+      "type": "n8n-nodes-base.shopifyTrigger",
+      "typeVersion": 1,
+      "position": [
+        -440,
+        220
+      ],
+      "webhookId": "b3000000-0000-4000-8000-000000000002",
+      "notes": "Edits after the invoice exists. This path never creates an invoice; it only checks the total.",
+      "parameters": {
+        "authentication": "accessToken",
+        "topic": "orders/updated"
+      }
+    },
+    {
+      "id": "a3000000-0000-4000-8000-000000000017",
+      "name": "Mark as order update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -220,
+        220
+      ],
+      "parameters": {
+        "jsCode": "// Marks an edit so the rest of the workflow checks the invoice instead of creating one.\nreturn $input.all().map((i) => ({ json: { ...i.json, _order_update: true } }));"
+      }
+    },
+    {
       "id": "a3000000-0000-4000-8000-000000000003",
       "name": "Settings (edit me)",
       "type": "n8n-nodes-base.code",
@@ -48,7 +77,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "// Shopify order -> Xero invoice. Checks the lines add up to the order total BEFORE anything is created.\nconst cfg = $('Settings (edit me)').first().json._cfg;\nconst o = $input.first().json;\nconst r2 = (n) => Math.round(Number(n) * 100) / 100;\nconst sum = (a, f) => r2(a.reduce((s, x) => s + Number(f(x) || 0), 0));\nconst ref = String(o.name ?? o.order_number ?? '');\nif (o.test && cfg.skipTestOrders) return [{ json: { outcome: 'skip', reason: 'test order', ref } }];\nif (cfg.onlyPaid && o.financial_status !== 'paid') return [{ json: { outcome: 'skip', reason: 'not paid yet (' + o.financial_status + ')', ref } }];\nconst problems = [];\nif (!o.id || !ref) problems.push('the order has no id or number');\nconst items = Array.isArray(o.line_items) ? o.line_items : [];\nif (!items.length) problems.push('the order has no products');\nconst lines = items.map((li) => {\n  const qty = Number(li.quantity), unit = Number(li.price);\n  const disc = sum(li.discount_allocations ?? [], (d) => d.amount);\n  const line = { Description: [li.title, li.variant_title].filter(Boolean).join(' - ') + (li.sku ? ' (SKU ' + li.sku + ')' : ''), Quantity: qty, UnitAmount: unit,\n    AccountCode: cfg.salesAccountCode, TaxType: cfg.taxType, TaxAmount: sum(li.tax_lines ?? [], (t) => t.price), _net: r2(qty * unit - disc) };\n  if (disc) line.DiscountAmount = disc;\n  if (!(qty > 0) || !(unit >= 0)) problems.push('bad quantity or price on \"' + li.title + '\"');\n  return line;\n});\nfor (const s of o.shipping_lines ?? []) {\n  const price = r2(s.discounted_price ?? s.price);\n  if (price > 0) lines.push({ Description: 'Shipping: ' + s.title, Quantity: 1, UnitAmount: price, AccountCode: cfg.shippingAccountCode, TaxType: cfg.taxType, TaxAmount: sum(s.tax_lines ?? [], (t) => t.price), _net: price });\n}\nconst net = sum(lines, (l) => l._net), tax = sum(lines, (l) => l.TaxAmount);\nconst computed = o.taxes_included ? net : r2(net + tax);\nconst total = r2(o.total_price);\nif (items.length && Math.abs(computed - total) > 0.01) problems.push('invoice lines add up to ' + computed + ' but the order total is ' + total + ' (gift card, tip or custom adjustment?)');\nif (problems.length) return [{ json: { outcome: 'problem', ref, reason: problems.join('; ') } }];\nconst c = o.customer ?? {}, b = o.billing_address ?? {};\nconst name = b.company || [c.first_name ?? b.first_name, c.last_name ?? b.last_name].filter(Boolean).join(' ') || o.email || 'Shopify customer';\nconst date = String(o.created_at ?? new Date().toISOString()).slice(0, 10);\nconst due = new Date(Date.parse(date) + cfg.dueDays * 86400000).toISOString().slice(0, 10);\nreturn [{ json: { outcome: 'invoice', ref, order_total: total, idempotency_key: 'shopify-order-' + o.id,\n  invoice: { Type: 'ACCREC', Contact: { Name: name, ...((o.email || c.email) ? { EmailAddress: o.email || c.email } : {}) }, Date: date, DueDate: due, Reference: ref,\n    CurrencyCode: o.currency, LineAmountTypes: o.taxes_included ? 'Inclusive' : 'Exclusive', Status: cfg.invoiceStatus,\n    LineItems: lines.map(({ _net, ...l }) => l) } } }];"
+        "jsCode": "// Shopify order -> Xero invoice. Checks the lines add up to the order total BEFORE anything is created.\nconst cfg = $('Settings (edit me)').first().json._cfg;\nconst o = $input.first().json;\nconst r2 = (n) => Math.round(Number(n) * 100) / 100;\nconst sum = (a, f) => r2(a.reduce((s, x) => s + Number(f(x) || 0), 0));\nconst ref = String(o.name ?? o.order_number ?? '');\nif (o.test && cfg.skipTestOrders) return [{ json: { outcome: 'skip', reason: 'test order', ref } }];\nif (cfg.onlyPaid && o.financial_status !== 'paid') return [{ json: { outcome: 'skip', reason: 'not paid yet (' + o.financial_status + ')', ref } }];\nconst problems = [];\nif (!o.id || !ref) problems.push('the order has no id or number');\nconst items = Array.isArray(o.line_items) ? o.line_items : [];\nif (!items.length) problems.push('the order has no products');\nconst lines = items.map((li) => {\n  const qty = Number(li.quantity), unit = Number(li.price);\n  const disc = sum(li.discount_allocations ?? [], (d) => d.amount);\n  const line = { Description: [li.title, li.variant_title].filter(Boolean).join(' - ') + (li.sku ? ' (SKU ' + li.sku + ')' : ''), Quantity: qty, UnitAmount: unit,\n    AccountCode: cfg.salesAccountCode, TaxType: cfg.taxType, TaxAmount: sum(li.tax_lines ?? [], (t) => t.price), _net: r2(qty * unit - disc) };\n  if (disc) line.DiscountAmount = disc;\n  if (!(qty > 0) || !(unit >= 0)) problems.push('bad quantity or price on \"' + li.title + '\"');\n  return line;\n});\nfor (const s of o.shipping_lines ?? []) {\n  const price = r2(s.discounted_price ?? s.price);\n  if (price > 0) lines.push({ Description: 'Shipping: ' + s.title, Quantity: 1, UnitAmount: price, AccountCode: cfg.shippingAccountCode, TaxType: cfg.taxType, TaxAmount: sum(s.tax_lines ?? [], (t) => t.price), _net: price });\n}\nconst net = sum(lines, (l) => l._net), tax = sum(lines, (l) => l.TaxAmount);\nconst computed = o.taxes_included ? net : r2(net + tax);\nconst total = r2(o.total_price);\nif (items.length && Math.abs(computed - total) > 0.01) problems.push('invoice lines add up to ' + computed + ' but the order total is ' + total + ' (gift card, tip or custom adjustment?)');\nconst isUpdate = o._order_update === true;\n// An edit of an order that could not be invoiced: the alert went out when it was created, do not repeat it on every update.\nif (problems.length && isUpdate) return [{ json: { outcome: 'skip', reason: 'update of an order that was not invoiced', ref } }];\nif (problems.length) return [{ json: { outcome: 'problem', ref, reason: problems.join('; ') } }];\nconst c = o.customer ?? {}, b = o.billing_address ?? {};\nconst name = b.company || [c.first_name ?? b.first_name, c.last_name ?? b.last_name].filter(Boolean).join(' ') || o.email || 'Shopify customer';\nconst date = String(o.created_at ?? new Date().toISOString()).slice(0, 10);\nconst due = new Date(Date.parse(date) + cfg.dueDays * 86400000).toISOString().slice(0, 10);\nreturn [{ json: { outcome: 'invoice', ref, order_total: total, is_update: isUpdate, idempotency_key: 'shopify-order-' + o.id,\n  invoice: { Type: 'ACCREC', Contact: { Name: name, ...((o.email || c.email) ? { EmailAddress: o.email || c.email } : {}) }, Date: date, DueDate: due, Reference: ref,\n    CurrencyCode: o.currency, LineAmountTypes: o.taxes_included ? 'Inclusive' : 'Exclusive', Status: cfg.invoiceStatus,\n    LineItems: lines.map(({ _net, ...l }) => l) } } }];"
       }
     },
     {
@@ -190,11 +219,35 @@
                 "type": "number",
                 "operation": "equals"
               }
+            },
+            {
+              "id": "c3000000-0000-4000-8000-000000000004",
+              "leftValue": "={{ $('Order to invoice').first().json.is_update }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
             }
           ],
           "combinator": "and"
         },
         "options": {}
+      },
+      "notes": "true = a new order with no invoice. false = already invoiced, or an edit: checked against the invoice, never invoiced from here."
+    },
+    {
+      "id": "a3000000-0000-4000-8000-000000000018",
+      "name": "Changed since invoiced?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        -20
+      ],
+      "parameters": {
+        "jsCode": "// The order already has an invoice (or this is an edit). If Shopify's total moved, say so; never edit Xero silently.\nconst want = $('Order to invoice').first().json;\nconst found = $json.Invoices ?? [];\nconst inv = found.find((i) => !['VOIDED', 'DELETED'].includes(i.Status)) ?? found[0];\nif (!inv) return []; // an edit of an order this automation never invoiced (placed before it was switched on): leave it alone\nif (Math.abs(Number(inv.Total) - want.order_total) <= 0.01) return [];\nreturn [{ json: { kind: 'order changed after invoicing', ref: want.ref,\n  message: 'Order ' + want.ref + ' changed after it was invoiced: the Shopify total is now ' + want.order_total + ', Xero invoice ' + (inv.InvoiceNumber ?? inv.InvoiceID ?? '?') + ' (' + (inv.Status ?? '?') + ') is ' + inv.Total + '. Nothing was changed in Xero: edit the draft, or raise a credit note if it is already approved.',\n  detail: 'InvoiceID ' + (inv.InvoiceID ?? '-') } }];"
       }
     },
     {
@@ -335,6 +388,28 @@
         ]
       ]
     },
+    "Shopify: order updated": {
+      "main": [
+        [
+          {
+            "node": "Mark as order update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark as order update": {
+      "main": [
+        [
+          {
+            "node": "Settings (edit me)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
     "Settings (edit me)": {
       "main": [
         [
@@ -414,7 +489,24 @@
             "index": 0
           }
         ],
-        []
+        [
+          {
+            "node": "Changed since invoiced?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Changed since invoiced?": {
+      "main": [
+        [
+          {
+            "node": "Build alert email",
+            "type": "main",
+            "index": 0
+          }
+        ]
       ]
     },
     "Create invoice in Xero": {

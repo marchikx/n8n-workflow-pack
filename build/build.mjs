@@ -471,12 +471,15 @@ const net = sum(lines, (l) => l._net), tax = sum(lines, (l) => l.TaxAmount);
 const computed = o.taxes_included ? net : r2(net + tax);
 const total = r2(o.total_price);
 if (items.length && Math.abs(computed - total) > 0.01) problems.push('invoice lines add up to ' + computed + ' but the order total is ' + total + ' (gift card, tip or custom adjustment?)');
+const isUpdate = o._order_update === true;
+// An edit of an order that could not be invoiced: the alert went out when it was created, do not repeat it on every update.
+if (problems.length && isUpdate) return [{ json: { outcome: 'skip', reason: 'update of an order that was not invoiced', ref } }];
 if (problems.length) return [{ json: { outcome: 'problem', ref, reason: problems.join('; ') } }];
 const c = o.customer ?? {}, b = o.billing_address ?? {};
 const name = b.company || [c.first_name ?? b.first_name, c.last_name ?? b.last_name].filter(Boolean).join(' ') || o.email || 'Shopify customer';
 const date = String(o.created_at ?? new Date().toISOString()).slice(0, 10);
 const due = new Date(Date.parse(date) + cfg.dueDays * 86400000).toISOString().slice(0, 10);
-return [{ json: { outcome: 'invoice', ref, order_total: total, idempotency_key: 'shopify-order-' + o.id,
+return [{ json: { outcome: 'invoice', ref, order_total: total, is_update: isUpdate, idempotency_key: 'shopify-order-' + o.id,
   invoice: { Type: 'ACCREC', Contact: { Name: name, ...((o.email || c.email) ? { EmailAddress: o.email || c.email } : {}) }, Date: date, DueDate: due, Reference: ref,
     CurrencyCode: o.currency, LineAmountTypes: o.taxes_included ? 'Inclusive' : 'Exclusive', Status: cfg.invoiceStatus,
     LineItems: lines.map(({ _net, ...l }) => l) } } }];`;
@@ -487,6 +490,16 @@ if (inv.InvoiceID && Math.abs(Number(inv.Total) - want.order_total) <= 0.01) ret
 return [{ json: { kind: 'invoice total differs', ref: want.ref,
   message: 'Invoice for order ' + want.ref + ' was created in Xero as ' + (inv.Status ?? '?') + ', but its total ' + inv.Total + ' is not the order total ' + want.order_total + '. Please check it before sending.',
   detail: 'InvoiceID ' + (inv.InvoiceID ?? '-') } }];`;
+  const changed3 = `// The order already has an invoice (or this is an edit). If Shopify's total moved, say so; never edit Xero silently.
+const want = $('Order to invoice').first().json;
+const found = $json.Invoices ?? [];
+const inv = found.find((i) => !['VOIDED', 'DELETED'].includes(i.Status)) ?? found[0];
+if (!inv) return []; // an edit of an order this automation never invoiced (placed before it was switched on): leave it alone
+if (Math.abs(Number(inv.Total) - want.order_total) <= 0.01) return [];
+return [{ json: { kind: 'order changed after invoicing', ref: want.ref,
+  message: 'Order ' + want.ref + ' changed after it was invoiced: the Shopify total is now ' + want.order_total + ', Xero invoice ' + (inv.InvoiceNumber ?? inv.InvoiceID ?? '?') + ' (' + (inv.Status ?? '?') + ') is ' + inv.Total + '. Nothing was changed in Xero: edit the draft, or raise a credit note if it is already approved.',
+  detail: 'InvoiceID ' + (inv.InvoiceID ?? '-') } }];`;
+  const markUpdate3 = "// Marks an edit so the rest of the workflow checks the invoice instead of creating one.\nreturn $input.all().map((i) => ({ json: { ...i.json, _order_update: true } }));";
   const explain3 = (kind, text) => `const o = $('Order to invoice').first().json;
 return $input.all().map((it) => {
   const e = it.json.error ?? {};
@@ -509,11 +522,20 @@ return $input.all().map((it) => {
     nodes3.push(code(uid(W3, 2), "Test: shape like Shopify trigger", [-220, 0], "// TEST STAND ONLY. The Shopify Trigger outputs the order itself; the webhook wraps it in {body}.\nreturn [{ json: $input.first().json.body }];"));
     c3["Test order in"] = { main: [[conn("Test: shape like Shopify trigger")]] };
     c3["Test: shape like Shopify trigger"] = { main: [[conn("Settings (edit me)")]] };
+    nodes3.push({ id: uid(W3, 15), name: "Test order updated in", type: "n8n-nodes-base.webhook", typeVersion: 2, position: [-660, 220], webhookId: uid("b3", 2), parameters: { httpMethod: "POST", path: "test-order-updated", responseMode: "onReceived", options: {} } });
+    nodes3.push(code(uid(W3, 16), "Test: shape like Shopify update trigger", [-440, 220], "// TEST STAND ONLY. The Shopify Trigger outputs the order itself; the webhook wraps it in {body}.\nreturn [{ json: $input.first().json.body }];"));
+    c3["Test order updated in"] = { main: [[conn("Test: shape like Shopify update trigger")]] };
+    c3["Test: shape like Shopify update trigger"] = { main: [[conn("Mark as order update")]] };
   } else {
     nodes3.push({ id: uid(W3, 1), name: "Shopify: new order", type: "n8n-nodes-base.shopifyTrigger", typeVersion: 1, position: [-220, 0], webhookId: uid("b3", 1),
       notes: "n8n registers the Shopify webhook and checks Shopify's signature for you.", parameters: { authentication: "accessToken", topic: "orders/create" } });
     c3["Shopify: new order"] = { main: [[conn("Settings (edit me)")]] };
+    nodes3.push({ id: uid(W3, 15), name: "Shopify: order updated", type: "n8n-nodes-base.shopifyTrigger", typeVersion: 1, position: [-440, 220], webhookId: uid("b3", 2),
+      notes: "Edits after the invoice exists. This path never creates an invoice; it only checks the total.", parameters: { authentication: "accessToken", topic: "orders/updated" } });
+    c3["Shopify: order updated"] = { main: [[conn("Mark as order update")]] };
   }
+  nodes3.push(code(uid(W3, 17), "Mark as order update", [-220, 220], markUpdate3));
+  c3["Mark as order update"] = { main: [[conn("Settings (edit me)")]] };
   nodes3.push(
     settingsNode(uid(W3, 3), [0, 0], settings3),
     code(uid(W3, 4), "Order to invoice", [220, 0], map3),
@@ -521,7 +543,10 @@ return $input.all().map((it) => {
     iff(uid(W3, 6), "Problem?", [660, 200], [cond(uid("c3", 2), "={{ $json.outcome }}", { type: "string", operation: "equals" }, "problem")], { notes: "false = a test order or unpaid order, skipped on purpose." }),
     http(uid(W3, 7), "Already invoiced?", [660, -100], { method: "GET", cred: "xeroOAuth2Api", url: `=${X}/api.xro/2.0/Invoices`,
       query: [["where", "={{ 'Reference==\"' + $json.ref + '\"' }}"]], headers: xh(), extra: { ...retry(3, "continueErrorOutput"), notes: "Shopify can send the same order twice; this check makes sure it is invoiced once." } }),
-    iff(uid(W3, 8), "Not invoiced yet?", [880, -100], [cond(uid("c3", 3), "={{ ($json.Invoices ?? []).length }}", { type: "number", operation: "equals" }, 0)]),
+    iff(uid(W3, 8), "Not invoiced yet?", [880, -100], [cond(uid("c3", 3), "={{ ($json.Invoices ?? []).length }}", { type: "number", operation: "equals" }, 0),
+      cond(uid("c3", 4), "={{ $('Order to invoice').first().json.is_update }}", { type: "boolean", operation: "false", singleValue: true })],
+      { notes: "true = a new order with no invoice. false = already invoiced, or an edit: checked against the invoice, never invoiced from here." }),
+    code(uid(W3, 18), "Changed since invoiced?", [1100, -20], changed3),
     http(uid(W3, 9), "Create invoice in Xero", [1100, -200], { method: "PUT", cred: "xeroOAuth2Api", url: `=${X}/api.xro/2.0/Invoices`,
       headers: xh([["Idempotency-Key", "={{ $('Order to invoice').first().json.idempotency_key }}"]]),
       json: "={{ JSON.stringify({ Invoices: [ $('Order to invoice').first().json.invoice ] }) }}",
@@ -538,7 +563,8 @@ return $input.all().map((it) => {
     "Invoice it?": { main: [[conn("Already invoiced?")], [conn("Problem?")]] },
     "Problem?": { main: [[conn("Explain order problem")], []] },
     "Already invoiced?": { main: [[conn("Not invoiced yet?")], [conn("Explain Xero problem")]] },
-    "Not invoiced yet?": { main: [[conn("Create invoice in Xero")], []] },
+    "Not invoiced yet?": { main: [[conn("Create invoice in Xero")], [conn("Changed since invoiced?")]] },
+    "Changed since invoiced?": { main: [[conn("Build alert email")]] },
     "Create invoice in Xero": { main: [[conn("Check total in Xero")], [conn("Explain Xero problem")]] },
     "Check total in Xero": { main: [[conn("Build alert email")]] },
     "Explain order problem": { main: [[conn("Build alert email")]] },

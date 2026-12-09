@@ -1,0 +1,435 @@
+{
+  "ran_at": "2026-12-09T21:35:00.983Z",
+  "n8n_version": "2.34.4",
+  "mutant": null,
+  "results": [
+    {
+      "name": "T00 tested logic = shipped logic (every Code node identical in both versions)",
+      "pass": true,
+      "detail": {
+        "identical": 31,
+        "different": []
+      }
+    },
+    {
+      "name": "T03 unedited Settings stops the client version with 'fill in ...' (all 4 workflows)",
+      "pass": true,
+      "detail": [
+        "Settings (edit me): fill in spreadsheetId, driveFolderId, alertEmail",
+        "Settings (edit me): fill in alertEmail",
+        "Settings (edit me): fill in xeroTenantId, alertEmail",
+        "Settings (edit me): fill in actionUrl, alertEmail"
+      ]
+    },
+    {
+      "name": "T01 import + publish 4 workflows and 1 credential",
+      "pass": true,
+      "detail": "226 s"
+    },
+    {
+      "name": "T02 n8n started, webhooks registered",
+      "pass": true,
+      "detail": "72 s"
+    },
+    {
+      "name": "G1 email with 2 attachments -> 1 row with sender, subject, order number, amount; 2 files in the Drive folder, both linked in the row",
+      "pass": true,
+      "detail": {
+        "row": [
+          "m-0001",
+          "2026-12-05T09:15:00.000Z",
+          "billing@acme-supplies.example",
+          "Acme Supplies",
+          "Invoice INV-0001 for order #PO-7731",
+          "PO-7731",
+          "1,284.50",
+          "invoice-0001.pdf, items.csv",
+          "https://drive.google.com/file/d/file1/view\nhttps://drive.google.com/file/d/file2/view",
+          "ok"
+        ],
+        "filesInFolder": [
+          "invoice-0001.pdf",
+          "items.csv"
+        ],
+        "alerts": 0
+      }
+    },
+    {
+      "name": "G2 the same email seen again (inbox re-check) -> still 1 row, no new uploads",
+      "pass": true,
+      "detail": {
+        "rows": 1,
+        "files": 2
+      }
+    },
+    {
+      "name": "G3 email without attachments -> row added, links empty, extra fields empty when not found",
+      "pass": true,
+      "detail": {
+        "row": [
+          "m-0002",
+          "2026-12-05T09:15:00.000Z",
+          "billing@acme-supplies.example",
+          "Acme Supplies",
+          "Quick question",
+          "",
+          "",
+          "",
+          "",
+          "ok"
+        ]
+      }
+    },
+    {
+      "name": "G4 one attachment fails to upload (after 3 tries) -> row still saved with the good link + 'UPLOAD FAILED: broken.pdf'; Errors tab row; alert email",
+      "pass": true,
+      "detail": {
+        "row": [
+          "m-0003",
+          "2026-12-05T09:15:00.000Z",
+          "billing@acme-supplies.example",
+          "Acme Supplies",
+          "Invoice INV-0003 for order #PO-7731",
+          "PO-7731",
+          "1,284.50",
+          "good.pdf, broken.pdf",
+          "https://drive.google.com/file/d/file3/view\nUPLOAD FAILED: broken.pdf",
+          "attachment problem"
+        ],
+        "errorsTab": [
+          [
+            "2026-12-09T21:32:50.607Z",
+            "attachment not saved",
+            "m-0003",
+            "The email \"Invoice INV-0003 for order #PO-7731\" from billing@acme-supplies.example is in the sheet, but its attachment \"broken.pdf\" could not be saved to Drive. Please save it from the email by hand.",
+            "the content could not be uploaded (an empty file with this name is in the folder): 500 - \"{\\\"error\\\":{\\\"code\\\":500,\\\"message\\\":\\\"Backend Error\\\"}}\""
+          ],
+          [
+            "2026-12-09T21:32:53.439Z",
+            "email not understood",
+            "m-0004",
+            "An email arrived that could not be read (the email has no sender address). Subject: \"no sender\". It was NOT added to the sheet.",
+            "sender: unknown"
+          ],
+          [
+            "2026-12-09T21:32:59.457Z",
+            "row not saved",
+            "m-0005",
+            "The email \"Order #ZX-9001 confirmation\" from billing@acme-supplies.example could not be written to the sheet (3 tries). Its attachments are already in Drive. Row content: m-0005 | 2026-12-05T09:15:00.000Z | billing@acme-supplies.example | Acme Supplies | Order #ZX-9001 confirmation | ZX-9001 | 1,284.50 |  |  | ok",
+            "500 - \"{\\\"error\\\":{\\\"code\\\":500,\\\"message\\\":\\\"Internal error encountered.\\\",\\\"status\\\":\\\"INTERNAL\\\"}}\""
+          ]
+        ],
+        "mail": "Email-to-Sheet automation: attachment not saved",
+        "uploadCallsSoFar": 4
+      }
+    },
+    {
+      "name": "G5 unreadable email (no sender) -> NOT added; Errors tab + alert email say why",
+      "pass": true,
+      "detail": {
+        "rows": 3,
+        "lastMail": "Email-to-Sheet automation: email not understood"
+      }
+    },
+    {
+      "name": "G6 Google Sheets refuses the row 3 times -> no row, alert email with the row content, 3 tries made",
+      "pass": true,
+      "detail": {
+        "appendTries": 3,
+        "lastMail": "Email-to-Sheet automation: row not saved"
+      }
+    },
+    {
+      "name": "G7 three emails in one check (1, 2 and 0 attachments) -> 3 rows, each with exactly its own files (no mix-up)",
+      "pass": true,
+      "detail": {
+        "m6": [
+          "six-a.pdf"
+        ],
+        "m7": [
+          "seven-a.pdf",
+          "seven-b.pdf"
+        ],
+        "m8": ""
+      }
+    },
+    {
+      "name": "G8 signature picture image001.png is not saved to Drive; only the real attachment is",
+      "pass": true,
+      "detail": {
+        "newFiles": [
+          "contract.pdf"
+        ],
+        "attachmentsCol": "contract.pdf"
+      }
+    },
+    {
+      "name": "G9 a subject starting with = is written as plain text (valueInputOption=RAW on every append), never as a formula",
+      "pass": true,
+      "detail": {
+        "appends": 13,
+        "rawEverywhere": true
+      }
+    },
+    {
+      "name": "H1 new lead -> contact created (email lower-cased, phone +15550102030, first/last split), note with the message, reply 200 created",
+      "pass": true,
+      "detail": {
+        "http": 200,
+        "body": "{\"status\":\"created\",\"contact_id\":\"1001\"}",
+        "contact": {
+          "email": "maria.lopez@example.com",
+          "firstname": "María (edited in CRM)",
+          "lastname": "Lopez",
+          "phone": "+15550102030",
+          "lifecyclestage": "lead",
+          "company": "Lopez Dental Clinic"
+        },
+        "notes": 1
+      }
+    },
+    {
+      "name": "H2 same person again -> no second contact; empty field filled (company), existing value kept (first name), second note, reply 200 updated",
+      "pass": true,
+      "detail": {
+        "http": 200,
+        "body": "{\"status\":\"updated\",\"contact_id\":\"1001\"}",
+        "contacts": 1,
+        "firstname": "María (edited in CRM)",
+        "company": "Lopez Dental Clinic",
+        "notes": 2
+      }
+    },
+    {
+      "name": "H3 lead with only a phone, typed differently -> matched to the same contact by phone, no duplicate",
+      "pass": true,
+      "detail": {
+        "http": 200,
+        "body": "{\"status\":\"updated\",\"contact_id\":\"1001\"}",
+        "contacts": 1
+      }
+    },
+    {
+      "name": "H4 lead without a usable email or phone -> 422 with the reason, HubSpot not called",
+      "pass": true,
+      "detail": {
+        "http": 422,
+        "body": "{\"status\":\"rejected\",\"reason\":\"no valid email or phone\"}"
+      }
+    },
+    {
+      "name": "H5 request without the right form key -> 403, nothing reaches HubSpot",
+      "pass": true,
+      "detail": {
+        "wrongKey": 403,
+        "noKey": 403
+      }
+    },
+    {
+      "name": "H6 HubSpot down -> 3 tries, form still gets 202, alert email carries the full lead (nothing lost)",
+      "pass": true,
+      "detail": {
+        "http": 202,
+        "tries": 3,
+        "mail": "Form-to-HubSpot automation: CRM not reachable"
+      }
+    },
+    {
+      "name": "H7 search misses an existing contact (index lag) -> create answers 409 -> same contact updated (first name filled), no duplicate, note added",
+      "pass": true,
+      "detail": {
+        "http": 200,
+        "body": "{\"status\":\"updated\",\"contact_id\":\"1999\"}",
+        "contactsWithEmail": 1,
+        "firstname": "Lena"
+      }
+    },
+    {
+      "name": "H8 contact typed into HubSpot by hand as (555) 777-1234; form sends 555.777.1234 -> same contact (HubSpot's digits-only phone index), company filled",
+      "pass": true,
+      "detail": {
+        "http": 200,
+        "body": "{\"status\":\"updated\",\"contact_id\":\"2500\"}",
+        "contacts": 3
+      }
+    },
+    {
+      "name": "H9 HubSpot refuses the optional phone-index search (400) -> lead still saved as a new contact, no alert",
+      "pass": true,
+      "detail": {
+        "http": 200,
+        "body": "{\"status\":\"created\",\"contact_id\":\"1008\"}",
+        "newContacts": 1,
+        "alerts": 0
+      }
+    },
+    {
+      "name": "H10 public form: stranger sends a known customer's phone + own email -> no email/phone written onto that contact (note only)",
+      "pass": true,
+      "detail": {
+        "http": 200,
+        "email": "",
+        "firstname": "Rosa"
+      }
+    },
+    {
+      "name": "X1 paid order (2 products, discount, shipping, tax) -> one Xero DRAFT invoice, ref #1001, 3 lines, total 77.50 = Shopify total, no alert",
+      "pass": true,
+      "detail": {
+        "total": 77.5,
+        "tax": 5.15,
+        "lines": [
+          "Ceramic Mug - Blue (SKU MUG-B)",
+          "Coffee Beans 1kg (SKU BEAN-1)",
+          "Shipping: Standard"
+        ],
+        "alerts": 0
+      }
+    },
+    {
+      "name": "X2 Shopify sends the same order twice more -> still exactly one invoice",
+      "pass": true,
+      "detail": {
+        "invoices": 1,
+        "creates": 1
+      }
+    },
+    {
+      "name": "X3 Shopify test order -> skipped, no invoice, no alert",
+      "pass": true,
+      "detail": {
+        "invoices": 1
+      }
+    },
+    {
+      "name": "X4 order whose lines do not add up to its total (gift card / tip) -> NOT invoiced, alert explains the difference",
+      "pass": true,
+      "detail": {
+        "mail": "Order #1003 was NOT invoiced: invoice lines add up to 77.5 but the order total is 90 (gift card, tip or custom adjustment?). Please create this invoice by hand."
+      }
+    },
+    {
+      "name": "X5 Xero down -> 3 tries, alert email names the order and how to re-run",
+      "pass": true,
+      "detail": {
+        "tries": 3
+      }
+    },
+    {
+      "name": "X6 EU order with tax included in prices (EUR) -> invoice marked tax-inclusive, total 65.00, billed to the company name",
+      "pass": true,
+      "detail": {
+        "type": "Inclusive",
+        "total": 65,
+        "contact": "Tienda Sol SL"
+      }
+    },
+    {
+      "name": "X7 order without an email (POS / phone order) -> invoice created without an empty EmailAddress (Xero rejects empty ones)",
+      "pass": true,
+      "detail": {
+        "contact": {
+          "Name": "Walk In"
+        }
+      }
+    },
+    {
+      "name": "X8 Xero refuses the invoice (400, account code not valid) -> alert says 'refused', quotes Xero's reason, tells you to fix Settings (not 'did not answer')",
+      "pass": true,
+      "detail": {
+        "mail": "Xero refused the invoice for order #1007 (see details: usually an account code, tax rate or currency that does not exist in your Xero). Fix it in Settings, then re-run this execution.\n\nReference: #1007\nDetails: Xero says: Account code '200' is not a valid code for this document. | HTTP 400 | 400 - \"{\\\"ErrorNumber\\\":10,\\\"Type\\\":\\\"ValidationException\\\",\\\"Message\\\":\\\"A validation exception occurred\\\""
+      }
+    },
+    {
+      "name": "X9 order edited after invoicing (total 77.50 -> 96.80) -> no second invoice, invoice left as is, alert names the order and both totals",
+      "pass": true,
+      "detail": {
+        "http": 200,
+        "invoices": 1,
+        "alerts": 1,
+        "mail": "Order #1008 changed after it was invoiced: the Shopify total is now 96.8, Xero invoice INV-0004 (DRAFT) is 77.5. Nothing was changed in Xero: edit the draft, or raise a credit note if it is already approved.\n\nReference: #1008\nDetails: InvoiceID inv-7\nTime (UTC): 2026-12-09T21:34:15.680Z"
+      }
+    },
+    {
+      "name": "X10 update that does not change the total (fulfilled) -> no alert, no invoice",
+      "pass": true,
+      "detail": {
+        "alerts": 0,
+        "invoices": 0
+      }
+    },
+    {
+      "name": "X11 update for an order that was never invoiced (placed before the automation was on) -> no invoice created, no alert",
+      "pass": true,
+      "detail": {
+        "invoices": 0,
+        "alerts": 0
+      }
+    },
+    {
+      "name": "W1 the same event delivered 3 times (sender retries) -> the action runs once, every delivery gets 200",
+      "pass": true,
+      "detail": {
+        "actions": 1,
+        "statuses": [
+          200,
+          200,
+          200
+        ],
+        "key": "f:evt_1042"
+      }
+    },
+    {
+      "name": "W2 a different event -> its own action (the check does not swallow new events)",
+      "pass": true,
+      "detail": {
+        "actions": 2
+      }
+    },
+    {
+      "name": "W3 no event id; the same body again with its fields in another order -> still one action (fingerprint of the sorted body)",
+      "pass": true,
+      "detail": {
+        "actions": 1,
+        "key": "b:1p5fir406sd"
+      }
+    },
+    {
+      "name": "W4 the receiver is down -> 3 tries, then an alert that says NOT done, names the event and carries the full payload (nothing lost silently)",
+      "pass": true,
+      "detail": {
+        "tries": 3,
+        "subject": "Webhook-once automation: action failed"
+      }
+    },
+    {
+      "name": "W5 the action takes 6 s -> the sender still gets 200 in under 2 s (why it stops re-sending), and the action is still done once",
+      "pass": true,
+      "detail": {
+        "answer_ms": 54,
+        "actions": 1
+      }
+    }
+  ],
+  "final_state": {
+    "actions_04": 4,
+    "invoices": [
+      {
+        "ref": "#1001",
+        "total": 77.5
+      },
+      {
+        "ref": "#1005",
+        "total": 65
+      },
+      {
+        "ref": "#1006",
+        "total": 77.5
+      },
+      {
+        "ref": "#1008",
+        "total": 77.5
+      }
+    ]
+  }
+}
