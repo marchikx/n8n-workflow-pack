@@ -1,13 +1,15 @@
-# Four ready n8n workflows, tested end to end
+# 4 n8n workflows, tested end to end
 
-The three automations clients ask for most often on freelance boards, plus the webhook guard behind all of them, built for n8n (tested on **n8n 2.34.4**), each with error handling, an automatic test and a short screen recording.
+[![test](https://github.com/marchikx/n8n-workflow-pack/actions/workflows/test.yml/badge.svg)](https://github.com/marchikx/n8n-workflow-pack/actions/workflows/test.yml)
+
+3 common small-business automations plus a webhook guard, built for n8n (tested on **n8n 2.34.4**), each with error handling, an automatic test and a short screen recording.
 
 | Workflow | What it does | Video |
 |---|---|---|
 | [`01_gmail_to_sheets_and_drive.json`](workflows/01_gmail_to_sheets_and_drive.json) | New Gmail email → one row in your Google Sheet (sender, subject, date, order number, amount) → every attachment saved to a Drive folder, its link written back to the row | [video](video/01_gmail_to_sheets_and_drive.mp4) |
 | [`02_form_lead_to_hubspot_no_duplicates.json`](workflows/02_form_lead_to_hubspot_no_duplicates.json) | Website form → HubSpot contact, matched by email **or** phone so the same person is never created twice; empty fields filled, existing values kept; the message added as a note | [video](video/02_form_lead_to_hubspot_no_duplicates.mp4) |
+| [`03_shopify_order_to_xero_invoice.json`](workflows/03_shopify_order_to_xero_invoice.json) | New Shopify order → Xero invoice, exactly once per order; products, discounts, shipping and tax copied over and the total checked against Shopify before and after; an order edited later with a new total raises an alert instead of a silent mismatch | [video](video/03_shopify_order_to_xero_invoice.mp4) |
 | [`04_webhook_twice_one_action.json`](workflows/04_webhook_twice_one_action.json) | Any webhook → one action per event, even when the sender delivers it two or three times: answers the sender at once, takes the event id (or a fingerprint of the body), checks it against n8n's own dedup history, and sends the action with an `Idempotency-Key`; a failed action becomes an alert carrying the full payload | — |
-| [`03_shopify_order_to_xero_invoice.json`](workflows/03_shopify_order_to_xero_invoice.json) | New Shopify order → Xero invoice, exactly once per order; products, discounts, shipping and tax copied over and the total checked against Shopify before and after | [video](video/03_shopify_order_to_xero_invoice.mp4) |
 
 **Discussed on the n8n community forum** (author: [Marchik](https://community.n8n.io/u/marchik)):
 - [Shopify order → Xero invoice: no duplicates in my tests, and a stop when the totals don't add up](https://community.n8n.io/t/334578)
@@ -23,7 +25,7 @@ Every workflow follows the same three rules:
 
 ## Tested, not just described
 
-`test/run.mjs` starts a separate n8n on this computer, imports the workflows and runs **32 scenarios** against a local stand-in for the Google, HubSpot and Xero APIs and a plain receiving endpoint (same paths and response shapes; `test/mock.mjs`). Nothing is sent to the internet.
+`test/run.mjs` starts a separate n8n on this computer, imports the workflows and runs **37 scenarios** against a local stand-in for the Google, HubSpot and Xero APIs and a plain receiving endpoint (same paths and response shapes; `test/mock.mjs`). Nothing is sent to the internet. The same run happens in CI on every push ([`.github/workflows/test.yml`](.github/workflows/test.yml)).
 
 | # | Scenario | Must happen |
 |---|---|---|
@@ -54,6 +56,11 @@ Every workflow follows the same three rules:
 | X6 | EU order, tax included, EUR | invoice marked tax-inclusive, total 65.00, billed to the company |
 | X7 | order without an email (POS / phone order) | invoice created without an empty `EmailAddress` |
 | X8 | Xero refuses the invoice (400: account code not valid) | alert says "refused", quotes Xero's reason, says to fix Settings |
+| X9 | order edited after it was invoiced (77.50 → 96.80) | no second invoice, Xero left as is; alert names the order, the invoice and both totals |
+| X10 | order updated without a total change (fulfilled) | no alert, no invoice |
+| X11 | update for an order placed before the go-live date in Settings | no invoice created, no alert |
+| X12 | order placed after go-live, first seen as an update (paid later, or the create event was missed) | invoiced once, no alert |
+| X13 | another update while the same mismatch is open | no second alert |
 | W1 | the same event delivered 3 times | the action runs once; every delivery gets 200 |
 | W2 | a different event | its own action |
 | W3 | no event id; same body again, fields in another order | still one action (fingerprint of the sorted body) |
@@ -62,9 +69,9 @@ Every workflow follows the same three rules:
 
 Plus four checks of the setup itself: **T00** proves that every Code node in the tested version is byte-for-byte the one in the files you import; **T03** proves the files you import stop with "fill in …" until Settings is edited; T01–T02 import and start n8n.
 
-**Result (n8n 2.34.4, 2026-12-08): 36 of 36 checks pass** — [`evidence/run-2026-12-08T18-05-23-964Z.json`](evidence/run-2026-12-08T18-05-23-964Z.json). Before workflow 04 was added: 31 of 31 on 2026-12-05 ([`evidence/run-2026-12-05T22-05-09-655Z.json`](evidence/run-2026-12-05T22-05-09-655Z.json)).
+**Result (n8n 2.34.4, 2026-12-09): 41 of 41 checks pass** — [`evidence/run-2026-12-09T22-28-30-703Z.json`](evidence/run-2026-12-09T22-28-30-703Z.json). Before the edited-order fix: 38 of 39, X9 red ([evidence](evidence/run-before-fix-edited-order-2026-12-09T21-26-55-797Z.json)); before the pay-later fix: 39 of 41, X12 and X13 red ([evidence](evidence/run-before-fix-pay-later-2026-12-09T22-00-29-737Z.json)). Write-up: [order edited after its invoice](docs/failure-notes/order-edited-after-invoice.md). On 2026-12-08: 36 of 36 ([`evidence/run-2026-12-08T18-05-23-964Z.json`](evidence/run-2026-12-08T18-05-23-964Z.json)). Before workflow 04 was added: 31 of 31 on 2026-12-05 ([`evidence/run-2026-12-05T22-05-09-655Z.json`](evidence/run-2026-12-05T22-05-09-655Z.json)).
 
-How it got there, kept honestly: the first run scored 21/23 (the "order number" pattern picked up the invoice number; fixed, [`evidence/run-2026-12-05T19-59-40-656Z.json`](evidence/run-2026-12-05T19-59-40-656Z.json)). Then two rounds of independent code review against the real APIs (6/10, then 7.5/10) found problems the stand-in could not show: Drive refuses a second parent folder, `USER_ENTERED` turns a `=` subject into a formula, HubSpot stores phones as typed, Xero refusals were reported as "did not answer". All were fixed and each got its own test (G8, G9, H8, H9, X7, X8, T03). An automated security review then flagged that the public form could write a stranger's email onto a contact matched only by phone; fixed, test H10.
+How it got there: the first run passed 21 of 23 (the "order number" pattern picked up the invoice number; fixed, [`evidence/run-2026-12-05T19-59-40-656Z.json`](evidence/run-2026-12-05T19-59-40-656Z.json)). Then two rounds of independent code review against the real APIs found problems the stand-in could not show: Drive refuses a second parent folder, `USER_ENTERED` turns a `=` subject into a formula, HubSpot stores phones as typed, Xero refusals were reported as "did not answer". All were fixed and each got its own test (G8, G9, H8, H9, X7, X8, T03). An automated security review then flagged that the public form could write a stranger's email onto a contact matched only by phone; fixed, test H10.
 
 **The test catches real breakage.** Each safeguard was removed in a copy of the workflow (`WF_MUTANT=<name> node test/run.mjs`) and the test went red (mutant runs were made on the 30-check version, before H10; [`evidence/run-mutant-*.json`](evidence/)):
 
@@ -74,6 +81,7 @@ How it got there, kept honestly: the first run scored 21/23 (the "order number" 
 | HubSpot search before create | 28/30 | H3, H8: a phone-only lead became a second contact (a repeat by email was still caught by HubSpot's 409 answer: the second line of defence) |
 | "Already invoiced?" check + Idempotency-Key | 28/30 | X2: the same order made 3 invoices |
 | Workflow 04: "Seen this event before?" check (2026-12-08) | 33/36 | W1: one event delivered 3 times ran the action 3 times; W3 likewise |
+| Workflow 03: "Changed since invoiced?" check (2026-12-09) | 38/39 | X9: an order edited from 77.50 to 96.80 raised no alert ([evidence](evidence/run-mutant-no-change-check-2026-12-09T21-45-47-466Z.json)) |
 
 Each guard of workflow 03 alone (2026-12-08): with only the Idempotency-Key, X2 still made one invoice, but the create call went out 3 times and the stand-in's key memory caught the repeats; with only the "already invoiced?" lookup, one create call and one invoice. The stand-in remembers keys forever; how long Xero itself keeps them was not measured, which is why both guards stay. Evidence: [`run-mutant-key-only-*`](evidence/), [`run-mutant-lookup-only-*`](evidence/), [`run-mutant-no-webhook-dedup-*`](evidence/).
 
@@ -90,14 +98,18 @@ Not covered for workflow 04: two copies arriving at the same instant with n8n ru
 
 So the native triggers, the real logins and anything the stand-in is more lenient about than the real API (Xero validating your account codes and tax rates, HubSpot's exact phone index, Drive permissions on Shared Drives) are **not** covered by this test; the first run on your account is the final check (5–20 of your real records, as an acceptance test).
 
+## Failure notes
+
+- [Shopify order edited after its Xero invoice](docs/failure-notes/order-edited-after-invoice.md): what broke, the test that showed it, the fix and what was left out.
+
 ## Setting one up
 
 1. In n8n: **Workflows → Import from file**, pick the JSON.
-2. Open **Settings (edit me)**, the first node after the trigger: sheet/folder IDs, alert address, Xero tenant and account codes, phone country code. The workflow refuses to run until the placeholders are replaced.
+2. Open **Settings (edit me)**, the first node after the trigger: sheet/folder IDs, alert address, Xero tenant and account codes, phone country code. The workflow refuses to run until those fields are filled in.
 3. Choose your credentials on the trigger and on each HTTP node:
    - **01:** Gmail (read + send), Google Sheets, Google Drive. Set the Gmail search on the trigger (for example `label:invoices`).
    - **02:** a HubSpot private app token with scopes `crm.objects.contacts.read`, `crm.objects.contacts.write` (notes are created on contacts with the same app); a Header Auth credential on the webhook (header name + a long random value that your form sends); Gmail for alerts.
-   - **03:** Shopify (access token, `read_orders`), Xero OAuth2 with `accounting.transactions` and `accounting.contacts`; the tenant id is the `tenantId` returned by `GET https://api.xero.com/connections`; Gmail for alerts. Use account codes and a tax rate code that exist in your Xero chart.
+   - **03:** Shopify (access token, `read_orders`), Xero OAuth2 with `accounting.transactions` and `accounting.contacts`; the tenant id is the `tenantId` returned by `GET https://api.xero.com/connections`; Gmail for alerts. Use account codes and a tax rate code that exist in your Xero chart. Pick the Shopify credential on both triggers ("new order" and "order updated"), and set `invoiceOrdersFrom` to the day you switch it on: updates of older orders never create invoices.
 4. Run it on 5–20 real records (the acceptance test), then switch it on.
 
 Note for 01: the Gmail trigger remembers what it has already checked, so emails that arrive while Settings is still unfilled are not picked up later; fill Settings before activating.
