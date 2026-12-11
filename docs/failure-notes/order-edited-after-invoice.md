@@ -10,9 +10,9 @@ Workflow 03 listened only to `orders/create`. When a merchant edits an order aft
 
 ## Why this fix
 
-A second trigger listens to `orders/updated`. Updates go through the same Xero lookup. If an invoice exists, its total is compared with the new Shopify total; a difference sends one alert with the order, invoice number, status and both totals, and later updates with the same mismatch stay quiet. If no invoice exists, the order is invoiced like a new one, unless it was placed before `invoiceOrdersFrom` in Settings, so switching the workflow on does not invoice old orders.
+A second trigger listens to `orders/updated`. Every update, even one whose lines no longer add up (a tip added later), goes through the same Xero lookup. If an invoice exists, its total is compared with the new Shopify total; a difference sends one alert with the order, invoice number, status and both totals, and later updates with the same mismatch stay quiet. If no invoice exists, the order is invoiced like a new one, unless it was placed before `invoiceOrdersFrom` in Settings, so switching the workflow on does not invoice old orders.
 
-The workflow never edits Xero. A DRAFT can be changed, but an approved invoice needs a credit note, which is an accounting decision.
+The workflow never edits Xero: an approved invoice needs a credit note, which is an accounting decision.
 
 ## Out of scope
 

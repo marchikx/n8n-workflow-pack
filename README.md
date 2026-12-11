@@ -25,7 +25,7 @@ Every workflow follows the same three rules:
 
 ## Tested, not just described
 
-`test/run.mjs` starts a separate n8n on this computer, imports the workflows and runs **37 scenarios** against a local stand-in for the Google, HubSpot and Xero APIs and a plain receiving endpoint (same paths and response shapes; `test/mock.mjs`). Nothing is sent to the internet. The same run happens in CI on every push ([`.github/workflows/test.yml`](.github/workflows/test.yml)).
+`test/run.mjs` starts a separate n8n on this computer, imports the workflows and runs **38 scenarios** against a local stand-in for the Google, HubSpot and Xero APIs and a plain receiving endpoint (same paths and response shapes; `test/mock.mjs`). Nothing is sent to the internet. The same run happens in CI on every push ([`.github/workflows/test.yml`](.github/workflows/test.yml)).
 
 | # | Scenario | Must happen |
 |---|---|---|
@@ -61,6 +61,7 @@ Every workflow follows the same three rules:
 | X11 | update for an order placed before the go-live date in Settings | no invoice created, no alert |
 | X12 | order placed after go-live, first seen as an update (paid later, or the create event was missed) | invoiced once, no alert |
 | X13 | another update while the same mismatch is open | no second alert |
+| X14 | invoiced order edited so its lines no longer add up (a tip: 77.50 → 82.50) | one alert naming both totals, still one invoice |
 | W1 | the same event delivered 3 times | the action runs once; every delivery gets 200 |
 | W2 | a different event | its own action |
 | W3 | no event id; same body again, fields in another order | still one action (fingerprint of the sorted body) |
@@ -69,7 +70,7 @@ Every workflow follows the same three rules:
 
 Plus four checks of the setup itself: **T00** proves that every Code node in the tested version is byte-for-byte the one in the files you import; **T03** proves the files you import stop with "fill in …" until Settings is edited; T01–T02 import and start n8n.
 
-**Result (n8n 2.34.4, 2026-12-09): 41 of 41 checks pass** — [`evidence/run-2026-12-09T22-28-30-703Z.json`](evidence/run-2026-12-09T22-28-30-703Z.json). Before the edited-order fix: 38 of 39, X9 red ([evidence](evidence/run-before-fix-edited-order-2026-12-09T21-26-55-797Z.json)); before the pay-later fix: 39 of 41, X12 and X13 red ([evidence](evidence/run-before-fix-pay-later-2026-12-09T22-00-29-737Z.json)). Write-up: [order edited after its invoice](docs/failure-notes/order-edited-after-invoice.md). On 2026-12-08: 36 of 36 ([`evidence/run-2026-12-08T18-05-23-964Z.json`](evidence/run-2026-12-08T18-05-23-964Z.json)). Before workflow 04 was added: 31 of 31 on 2026-12-05 ([`evidence/run-2026-12-05T22-05-09-655Z.json`](evidence/run-2026-12-05T22-05-09-655Z.json)).
+**Result (n8n 2.34.4, 2026-12-11): 42 of 42 checks pass** — [`evidence/run-2026-12-11T23-33-17-260Z.json`](evidence/run-2026-12-11T23-33-17-260Z.json). Before the tip-after-invoice fix: 41 of 42, X14 red ([evidence](evidence/run-before-fix-tip-after-invoice-2026-12-11T23-22-22-442Z.json)). On 2026-12-09: 41 of 41 ([evidence](evidence/run-2026-12-09T22-28-30-703Z.json)). Before the edited-order fix: 38 of 39, X9 red ([evidence](evidence/run-before-fix-edited-order-2026-12-09T21-26-55-797Z.json)); before the pay-later fix: 39 of 41, X12 and X13 red ([evidence](evidence/run-before-fix-pay-later-2026-12-09T22-00-29-737Z.json)). Write-up: [order edited after its invoice](docs/failure-notes/order-edited-after-invoice.md). On 2026-12-08: 36 of 36 ([`evidence/run-2026-12-08T18-05-23-964Z.json`](evidence/run-2026-12-08T18-05-23-964Z.json)). Before workflow 04 was added: 31 of 31 on 2026-12-05 ([`evidence/run-2026-12-05T22-05-09-655Z.json`](evidence/run-2026-12-05T22-05-09-655Z.json)).
 
 How it got there: the first run passed 21 of 23 (the "order number" pattern picked up the invoice number; fixed, [`evidence/run-2026-12-05T19-59-40-656Z.json`](evidence/run-2026-12-05T19-59-40-656Z.json)). Then two rounds of independent code review against the real APIs found problems the stand-in could not show: Drive refuses a second parent folder, `USER_ENTERED` turns a `=` subject into a formula, HubSpot stores phones as typed, Xero refusals were reported as "did not answer". All were fixed and each got its own test (G8, G9, H8, H9, X7, X8, T03). An automated security review then flagged that the public form could write a stranger's email onto a contact matched only by phone; fixed, test H10.
 
