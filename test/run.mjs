@@ -108,7 +108,7 @@ try {
 
   await mock.listen(MOCK_PORT);
   const log = fs.openSync(logFile, "w");
-  n8n = spawn("n8n", ["start"], { env, shell: true, stdio: ["ignore", log, log] });
+  n8n = spawn("n8n", ["start"], { env, shell: true, stdio: ["ignore", log, log], detached: process.platform !== "win32" });
   const ts = Date.now();
   let hooks = false;
   while (Date.now() - ts < 300000) { try { const r = await fetch(`${BASE}/test-order`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }); if (r.status !== 404) { hooks = true; break; } } catch {} await sleep(2000); }
@@ -407,7 +407,10 @@ try {
   record("harness", false, String(e.message || e).slice(0, 1500));
   try { console.log("--- n8n log tail ---\n" + fs.readFileSync(logFile, "utf8").slice(-3000)); } catch {}
 } finally {
-  if (n8n?.pid) spawnSync("taskkill", ["/pid", String(n8n.pid), "/T", "/F"], { shell: true });
+  if (n8n?.pid) {
+    if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(n8n.pid), "/T", "/F"], { shell: true });
+    else try { process.kill(-n8n.pid, "SIGKILL"); } catch {}
+  }
   mock.close();
   const passed = results.filter((r) => r.pass).length;
   console.log(`\n${passed}/${results.length} passed`);
