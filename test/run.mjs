@@ -355,6 +355,17 @@ try {
   record("X12 order placed after go-live, first seen as an update (paid later / create event missed) -> invoiced once, no alert",
     S.invoices.filter((i) => i.Reference === "#1010").length === 1 && S.mails.length === m12, { invoices: S.invoices.filter((i) => i.Reference === "#1010").length, alerts: S.mails.length - m12 });
 
+  // X14: an invoiced order is edited so its lines no longer add up to the total (a tip added at the counter).
+  await post("test-order", order(1011));
+  await until(() => S.invoices.some((i) => i.Reference === "#1011")); await settle();
+  const m14 = S.mails.length;
+  await post("test-order-updated", order(1011, { total_price: "82.50" }));
+  await until(() => S.mails.length > m14, 45000); await settle();
+  const x14 = S.mails.at(-1) ?? {};
+  record("X14 invoiced order edited so its lines no longer add up (tip: 77.50 -> 82.50) -> one alert naming both totals, still one invoice",
+    S.mails.length === m14 + 1 && /changed after invoicing/.test(x14.subject) && /#1011/.test(x14.body) && /82\.5/.test(x14.body) && /77\.5/.test(x14.body) && S.invoices.filter((i) => i.Reference === "#1011").length === 1,
+    { alerts: S.mails.length - m14, mail: String(x14.body).slice(0, 300), invoices: S.invoices.filter((i) => i.Reference === "#1011").length });
+
   // ===================== 04 Webhook delivered twice -> one action =====================
   const ev4 = (id, extra = {}) => ({ event_id: id, type: "order.paid", order: 1042, total: "77.50", ...extra });
   const timed = async (body, headers) => { const t = Date.now(); const r = await post("event-in", body, headers); return { ...r, ms: Date.now() - t }; };
