@@ -473,8 +473,13 @@ const computed = o.taxes_included ? net : r2(net + tax);
 const total = r2(o.total_price);
 if (items.length && Math.abs(computed - total) > 0.01) problems.push('invoice lines add up to ' + computed + ' but the order total is ' + total + ' (gift card, tip or custom adjustment?)');
 const isUpdate = o._order_update === true;
-// An edit of an order that could not be invoiced: the alert went out when it was created, do not repeat it on every update.
-if (problems.length && isUpdate) return [{ json: { outcome: 'skip', reason: 'update of an order that was not invoiced', ref } }];
+// An edit whose lines do not add up never creates an invoice, but it is still compared with an existing one:
+// a tip or adjustment added after invoicing changes the total. With no invoice the check stays silent, so an order
+// that could not be invoiced is not alerted again on every update.
+if (problems.length && isUpdate) {
+  if (!o.id || !ref) return [{ json: { outcome: 'skip', reason: 'update without an order id or number', ref } }];
+  return [{ json: { outcome: 'invoice', ref, order_total: total, may_create: false, idempotency_key: 'shopify-order-' + o.id, invoice: null } }];
+}
 if (problems.length) return [{ json: { outcome: 'problem', ref, reason: problems.join('; ') } }];
 const c = o.customer ?? {}, b = o.billing_address ?? {};
 const name = b.company || [c.first_name ?? b.first_name, c.last_name ?? b.last_name].filter(Boolean).join(' ') || o.email || 'Shopify customer';
@@ -540,7 +545,7 @@ return $input.all().map((it) => {
       notes: "n8n registers the Shopify webhook and checks Shopify's signature for you.", parameters: { authentication: "accessToken", topic: "orders/create" } });
     c3["Shopify: new order"] = { main: [[conn("Settings (edit me)")]] };
     nodes3.push({ id: uid(W3, 15), name: "Shopify: order updated", type: "n8n-nodes-base.shopifyTrigger", typeVersion: 1, position: [-440, 220], webhookId: uid("b3", 2),
-      notes: "Edits after the invoice exists. This path never creates an invoice; it only checks the total.", parameters: { authentication: "accessToken", topic: "orders/updated" } });
+      notes: "Edits: checks the total against the invoice; creates the invoice only for orders placed on or after invoiceOrdersFrom that have none yet.", parameters: { authentication: "accessToken", topic: "orders/updated" } });
     c3["Shopify: order updated"] = { main: [[conn("Mark as order update")]] };
   }
   nodes3.push(code(uid(W3, 17), "Mark as order update", [-220, 220], markUpdate3));
