@@ -556,11 +556,17 @@ return $input.all().map((it) => {
     detail: (reasons.length ? app + ' says: ' + [...new Set(reasons)].join('; ') + ' | ' : '') + 'HTTP ' + (status || '-') + ' | ' + String(e.message ?? '').slice(0, 200) } };
 });`;
   const toInvoice3 = `// Repeat customers: Xero matches a contact given by name on the exact name only, so 'jane doe' would become a second
-// contact next to 'Jane Doe'. A Xero contact with the same email (any letter case) is used by its ContactID instead.
+// contact next to 'Jane Doe'. A Xero contact with the same email (any letter case) is reused by its ContactID, but the
+// email alone is not proof: at a guest checkout anyone can type someone else's address. So the contact is reused only
+// when Shopify says the customer verified that email, or when the name also matches apart from case and spaces.
 const want = $('Order to invoice').first().json;
-const email = String(want.invoice.Contact.EmailAddress ?? '').trim().toLowerCase();
-const same = ($json.Contacts ?? []).filter((c) => email && String(c.EmailAddress ?? '').trim().toLowerCase() === email && c.ContactStatus !== 'ARCHIVED');
-return [{ json: { invoice: same.length ? { ...want.invoice, Contact: { ContactID: same[0].ContactID } } : want.invoice, contact_matched: same.length > 0 } }];`;
+const order = $('Settings (edit me)').first().json;
+const norm = (v) => String(v ?? '').trim().toLowerCase().replace(/\\s+/g, ' ');
+const email = norm(want.invoice.Contact.EmailAddress);
+const verified = order.customer?.verified_email === true;
+const match = ($json.Contacts ?? []).find((c) => email && norm(c.EmailAddress) === email && c.ContactStatus !== 'ARCHIVED'
+  && (verified || norm(c.Name) === norm(want.invoice.Contact.Name)));
+return [{ json: { invoice: match ? { ...want.invoice, Contact: { ContactID: match.ContactID } } : want.invoice, contact_matched: !!match } }];`;
   const refundMap3 = `// Shopify refund -> Xero credit note. Lines come from the refund; they must add up to the money actually refunded.
 const cfg = $('Settings (edit me)').first().json._cfg;
 const rf = $('Settings (edit me)').first().json;
