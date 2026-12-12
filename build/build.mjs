@@ -438,6 +438,7 @@ const CFG = {
   onlyPaid: false,              // true = invoice only orders already marked paid
   invoiceOrdersFrom: ${JSON.stringify(stand ? "2026-12-06" : "PUT-YOUR-GO-LIVE-DATE")}, // YYYY-MM-DD; edits of older orders never create invoices
   shopifyShop: ${JSON.stringify(stand ? "test-shop" : "PUT-YOUR-SHOP-NAME")}, // the part before .myshopify.com; refunds read their order from it
+  shopifyApiVersion: '2026-10', // Admin API version (YYYY-MM); Shopify retires old ones, so move up when shopify.dev lists a newer one
   alertMemory: ${stand ? 3 : 1000},            // "order changed after invoicing" alerts remembered, so each mismatch is sent once
   alertMemoryDays: 30,          // ...and for how long
   alertEmail: ${JSON.stringify(stand ? "ops@example.com" : "you@example.com")},
@@ -661,7 +662,7 @@ return [{ json: { ...want, credit: { ...want.credit, Contact: { ContactID: inv.C
       extra: { ...xretry, notes: "Safe to retry: the Idempotency-Key makes Xero create the invoice once even if a retry repeats the call (Xero keeps the key 6 minutes)." } }),
     code(uid(W3, 10), "Check total in Xero", [1560, -200], checkTotal3),
     http(uid(W3, 26), "Get the order (Shopify)", [220, 560], { method: "GET", cred: "shopifyAccessTokenApi",
-      url: stand ? `=${MOCK}/admin/api/2024-10/orders/{{ $json.order_id }}.json` : "=https://{{ $json._cfg.shopifyShop }}.myshopify.com/admin/api/2024-10/orders/{{ $json.order_id }}.json",
+      url: stand ? `=${MOCK}/admin/api/{{ $json._cfg.shopifyApiVersion }}/orders/{{ $json.order_id }}.json` : "=https://{{ $json._cfg.shopifyShop }}.myshopify.com/admin/api/{{ $json._cfg.shopifyApiVersion }}/orders/{{ $json.order_id }}.json",
       extra: { ...retry(3, "continueErrorOutput"), notes: "Shopify's refund webhook carries only order_id; the order gives the number, currency and tax mode." } }),
     code(uid(W3, 27), "Refund to credit note", [440, 560], refundMap3),
     iff(uid(W3, 28), "Credit it?", [660, 560], [cond(uid("c3", 7), "={{ $json.outcome }}", { type: "string", operation: "equals" }, "credit")]),
