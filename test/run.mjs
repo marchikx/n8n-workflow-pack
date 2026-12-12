@@ -290,9 +290,9 @@ try {
   await post("test-order", order(1004));
   await until(() => S.mails.length > m5, 45000); await settle();
   S.fail.xero = false;
-  record("X5 Xero down -> 3 tries, alert email names the order and how to re-run", S.calls.filter((c) => c === "GET /api.xro/2.0/Invoices").length - gets5 === 3 && S.mails.some((m) => m.subject.includes("Xero problem") && m.body.includes("did not answer") && m.body.includes("#1004")), { tries: S.calls.filter((c) => c === "GET /api.xro/2.0/Invoices").length - gets5 });
+  record("X5 Xero down -> 5 tries, alert email names the order and how to re-run", S.calls.filter((c) => c === "GET /api.xro/2.0/Invoices").length - gets5 === 5 && S.mails.some((m) => m.subject.includes("Xero problem") && m.body.includes("did not answer") && m.body.includes("#1004")), { tries: S.calls.filter((c) => c === "GET /api.xro/2.0/Invoices").length - gets5 });
 
-  await post("test-order", order(1005, { taxes_included: true, currency: "EUR", line_items: [{ title: "Leather Wallet", quantity: 1, price: "60.50", discount_allocations: [], tax_lines: [{ price: "10.50", rate: 0.21 }] }], shipping_lines: [{ title: "Correos", price: "4.50", discounted_price: "4.50", tax_lines: [{ price: "0.78" }] }], total_price: "65.00", billing_address: { company: "Tienda Sol SL" } }));
+  await post("test-order", order(1005, { taxes_included: true, currency: "EUR", line_items: [{ title: "Leather Wallet", quantity: 1, price: "60.50", discount_allocations: [], tax_lines: [{ price: "10.50", rate: 0.21 }] }], shipping_lines: [{ title: "Correos", price: "4.50", discounted_price: "4.50", tax_lines: [{ price: "0.78" }] }], total_price: "65.00", email: "compras@tiendasol.example", customer: { first_name: "Ana", last_name: "Ruiz", email: "compras@tiendasol.example" }, billing_address: { company: "Tienda Sol SL" } }));
   await until(() => S.invoices.some((i) => i.Reference === "#1005")); await settle();
   const i5 = S.invoices.find((i) => i.Reference === "#1005") ?? {};
   record("X6 EU order with tax included in prices (EUR) -> invoice marked tax-inclusive, total 65.00, billed to the company name",
@@ -365,6 +365,83 @@ try {
   record("X14 invoiced order edited so its lines no longer add up (tip: 77.50 -> 82.50) -> one alert naming both totals, still one invoice",
     S.mails.length === m14 + 1 && /changed after invoicing/.test(x14.subject) && /#1011/.test(x14.body) && /82\.5/.test(x14.body) && /77\.5/.test(x14.body) && S.invoices.filter((i) => i.Reference === "#1011").length === 1,
     { alerts: S.mails.length - m14, mail: String(x14.body).slice(0, 300), invoices: S.invoices.filter((i) => i.Reference === "#1011").length });
+
+  const puts = () => S.calls.filter((c) => c === "PUT /api.xro/2.0/Invoices").length;
+  const invoicesFor = (ref) => S.invoices.filter((i) => i.Reference === ref);
+
+  // X15: three deliveries of one order at the same moment. The test's n8n runs executions one at a time, so the race is
+  // made in the stand-in: the "already invoiced?" lookup does not see this order's invoice, as when all three look before any creates.
+  S.fail.xeroLookupBlindRef = "#1012";
+  const puts15 = puts(), m15 = S.mails.length;
+  await Promise.all([1, 2, 3].map(() => post("test-order", order(1012))));
+  await until(() => puts() - puts15 >= 3, 45000); await settle();
+  S.fail.xeroLookupBlindRef = "";
+  record("X15 the same order delivered 3 times at once (all three lookups find nothing) -> 3 create calls with the same Idempotency-Key, one invoice, no alert",
+    puts() - puts15 === 3 && invoicesFor("#1012").length === 1 && S.mails.length === m15, { creates: puts() - puts15, invoices: invoicesFor("#1012").length, alerts: S.mails.length - m15 });
+
+  // X16: the same order re-sent after Xero's 6-minute Idempotency-Key window (the stand-in's clock moves 7 minutes).
+  await post("test-order", order(1013));
+  await until(() => invoicesFor("#1013").length > 0); await settle();
+  const puts16 = puts();
+  S.clockOffsetMs += 7 * 60 * 1000;
+  await post("test-order", order(1013));
+  await settle(); await settle();
+  record("X16 the same order re-sent 7 minutes later, after Xero forgot the Idempotency-Key -> the Reference lookup alone stops it: no create call, one invoice",
+    puts() === puts16 && invoicesFor("#1013").length === 1, { creates: puts() - puts16, invoices: invoicesFor("#1013").length });
+
+  // X17: a repeat customer whose name is typed differently; Xero matches a contact given by name on the exact name only.
+  const contacts17 = S.xeroContacts.length;
+  await post("test-order", order(1014, { email: "Jane.Doe@Example.com", customer: { first_name: "jane", last_name: "doe", email: "Jane.Doe@Example.com" } }));
+  await until(() => invoicesFor("#1014").length > 0); await settle();
+  const first17 = invoicesFor("#1001")[0]?.Contact ?? {}, i17 = invoicesFor("#1014")[0]?.Contact ?? {};
+  record("X17 repeat customer, name typed 'jane doe' and the email in another case -> invoice goes to the existing Xero contact (matched by email), no second contact",
+    !!i17.ContactID && i17.ContactID === first17.ContactID && S.xeroContacts.length === contacts17, { contact: i17, first: first17.ContactID, newContacts: S.xeroContacts.length - contacts17 });
+
+  // X18: a refund on #1001 (one mug back). Shopify's refunds/create payload carries only order_id, so the workflow reads the order first.
+  S.shopifyOrders["1001"] = order(1001);
+  const refund = { id: 7001, order_id: 1001, created_at: "2026-12-10T09:00:00-05:00", note: "damaged in transit",
+    refund_line_items: [{ quantity: 1, line_item: { title: "Ceramic Mug", variant_title: "Blue", sku: "MUG-B" }, subtotal: 16.2, total_tax: 1.3 }],
+    transactions: [{ kind: "refund", status: "success", amount: "17.50" }], order_adjustments: [] };
+  const m18 = S.mails.length;
+  const R18 = await post("test-refund", refund);
+  await until(() => S.creditNotes.length > 0, 45000); await settle();
+  const cn = S.creditNotes[0] ?? {};
+  record("X18 refund of one mug on #1001 -> one Xero credit note: 17.50, reference names the order and the refund id, same contact as the invoice, no alert",
+    R18.status === 200 && S.creditNotes.length === 1 && cn.Type === "ACCRECCREDIT" && cn.Total === 17.5 && cn.Reference === "#1001 refund 7001" && cn.Contact?.ContactID === first17.ContactID && S.mails.length === m18,
+    { http: R18.status, creditNotes: S.creditNotes.length, total: cn.Total, ref: cn.Reference, contact: cn.Contact?.ContactID, alerts: S.mails.length - m18 });
+  await post("test-refund", refund);
+  await post("test-refund", refund);
+  await settle(); await settle();
+  record("X18b the same refund delivered twice more -> still one credit note", S.creditNotes.length === 1, { creditNotes: S.creditNotes.length });
+
+  // X19: the "alert once per mismatch" memory is bounded. The test version keeps 3 mismatches (yours: 1000, and 30 days).
+  for (const id of [1015, 1016]) {
+    await post("test-order", order(id));
+    await until(() => invoicesFor(`#${id}`).length > 0); await settle();
+    const mm = S.mails.length;
+    await post("test-order-updated", order(id, { total_price: "80.00" }));
+    await until(() => S.mails.length > mm, 45000); await settle();
+  }
+  const m19 = S.mails.length;
+  await post("test-order-updated", edited);
+  await until(() => S.mails.length > m19, 30000); await settle();
+  record("X19 mismatch memory is bounded: after newer mismatches fill it, the oldest (#1008) is forgotten and alerts again",
+    S.mails.length === m19 + 1 && /#1008/.test(S.mails.at(-1)?.body ?? ""), { alerts: S.mails.length - m19 });
+
+  // X20: Xero's rate limit. Two 429 answers, then normal service; then 429 on every call.
+  S.fail.xero429 = 2;
+  const m20 = S.mails.length;
+  await post("test-order", order(1017));
+  await until(() => invoicesFor("#1017").length > 0, 45000); await settle();
+  record("X20 Xero answers 429 (rate limit) twice -> retried, one invoice, no alert", invoicesFor("#1017").length === 1 && S.mails.length === m20, { invoices: invoicesFor("#1017").length, alerts: S.mails.length - m20 });
+  S.fail.xero429 = 1000;
+  const m20b = S.mails.length;
+  await post("test-order", order(1018));
+  await until(() => S.mails.length > m20b, 60000); await settle();
+  S.fail.xero429 = 0;
+  const x20 = S.mails.at(-1) ?? {};
+  record("X20b Xero keeps answering 429 -> alert says Xero's rate limit was hit and the order is not invoiced yet (not 'did not answer')",
+    invoicesFor("#1018").length === 0 && /rate limit/.test(x20.body ?? "") && /#1018/.test(x20.body ?? "") && !/did not answer/.test(x20.body ?? ""), { mail: String(x20.body).slice(0, 300) });
 
   // ===================== 04 Webhook delivered twice -> one action =====================
   const ev4 = (id, extra = {}) => ({ event_id: id, type: "order.paid", order: 1042, total: "77.50", ...extra });

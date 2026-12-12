@@ -5,12 +5,13 @@ import { createServer } from "node:http";
 export function createMock() {
   const s = {
     calls: [], urls: [], sheets: {}, files: {}, mails: [], contacts: [], notes: [], invoices: [], idem: {}, actions: [],
-    fail: { sheetsAppend: 0, sheetsRead: 0, uploadNamesWith: "", hubspot: false, hubspotConflictOnce: false, xero: false, xeroReject: false, phoneIndex400: false, action: false, actionDelayMs: 0 },
+    xeroContacts: [], creditNotes: [], shopifyOrders: {}, clockOffsetMs: 0,
+    fail: { sheetsAppend: 0, sheetsRead: 0, uploadNamesWith: "", hubspot: false, hubspotConflictOnce: false, xero: false, xeroReject: false, phoneIndex400: false, action: false, actionDelayMs: 0, xeroLookupBlindRef: "", xero429: 0 },
     nextId: 1,
   };
   const reset = () => {
-    Object.assign(s, { calls: [], urls: [], sheets: {}, files: {}, mails: [], contacts: [], notes: [], invoices: [], idem: {}, actions: [], nextId: 1 });
-    s.fail = { sheetsAppend: 0, sheetsRead: 0, uploadNamesWith: "", hubspot: false, hubspotConflictOnce: false, xero: false, xeroReject: false, phoneIndex400: false, action: false, actionDelayMs: 0 };
+    Object.assign(s, { calls: [], urls: [], sheets: {}, files: {}, mails: [], contacts: [], notes: [], invoices: [], idem: {}, actions: [], nextId: 1, xeroContacts: [], creditNotes: [], shopifyOrders: {}, clockOffsetMs: 0 });
+    s.fail = { sheetsAppend: 0, sheetsRead: 0, uploadNamesWith: "", hubspot: false, hubspotConflictOnce: false, xero: false, xeroReject: false, phoneIndex400: false, action: false, actionDelayMs: 0, xeroLookupBlindRef: "", xero429: 0 };
   };
   const count = (re) => s.calls.filter((c) => re.test(c)).length;
   const tab = (name) => (s.sheets[name] ??= []);
@@ -97,29 +98,78 @@ export function createMock() {
         }
       }
       // ---- Xero ----
-      if (p === "/api.xro/2.0/Invoices") {
+      if (p.startsWith("/api.xro/2.0/")) {
+        // Xero's rate limit (60 calls a minute per organisation): 429 with Retry-After in seconds.
+        if (s.fail.xero429 > 0) { s.fail.xero429--; return res.writeHead(429, { "content-type": "application/json", "retry-after": "1" }).end(JSON.stringify({ Title: "Too Many Requests" })); }
         if (s.fail.xero) return json(503, { Title: "Service Unavailable" });
         if (!req.headers["xero-tenant-id"]) return json(403, { Title: "Forbidden", Detail: "xero-tenant-id header missing" });
+      }
+      const now = () => Date.now() + s.clockOffsetMs;
+      // Xero keeps an Idempotency-Key for 6 minutes from the first call; after that a repeat is a new request.
+      const KEY_WINDOW_MS = 6 * 60 * 1000;
+      const remembered = (key) => (key && s.idem[key] && now() - s.idem[key].at < KEY_WINDOW_MS ? s.idem[key].resp : null);
+      const remember = (key, resp) => { if (key) s.idem[key] = { resp, at: now() }; };
+      const r2 = (n) => Math.round(n * 100) / 100;
+      const priced = (doc) => {
+        const lines = doc.LineItems.map((l) => ({ ...l, LineAmount: r2(l.Quantity * l.UnitAmount - (l.DiscountAmount ?? 0)) }));
+        const lineSum = r2(lines.reduce((a, l) => a + l.LineAmount, 0)), tax = r2(lines.reduce((a, l) => a + (l.TaxAmount ?? 0), 0));
+        const Total = doc.LineAmountTypes === "Inclusive" ? lineSum : r2(lineSum + tax);
+        return { lines, tax, Total };
+      };
+      // Like Xero: a contact given by ContactID is used as is; one given by Name is matched on the exact name, otherwise created.
+      const contactFor = (c = {}) => {
+        let found = c.ContactID ? s.xeroContacts.find((x) => x.ContactID === c.ContactID) : s.xeroContacts.find((x) => x.Name === c.Name);
+        if (!found) { found = { ContactID: `contact-${s.nextId++}`, Name: c.Name, ...(c.EmailAddress ? { EmailAddress: c.EmailAddress } : {}), ContactStatus: "ACTIVE" }; s.xeroContacts.push(found); }
+        return { ContactID: found.ContactID, Name: found.Name, ...(found.EmailAddress ? { EmailAddress: found.EmailAddress } : {}) };
+      };
+      const whereRef = () => /Reference=="(.*)"/.exec(u.searchParams.get("where") ?? "")?.[1];
+      if (p === "/api.xro/2.0/Contacts" && req.method === "GET") {
+        const term = String(u.searchParams.get("searchTerm") ?? "").toLowerCase();
+        const hit = (x) => [x.Name, x.EmailAddress].some((v) => String(v ?? "").toLowerCase().includes(term));
+        return json(200, { Contacts: term ? s.xeroContacts.filter(hit) : s.xeroContacts });
+      }
+      if (p === "/api.xro/2.0/Invoices") {
         if (req.method === "GET") {
-          const ref = /Reference=="(.*)"/.exec(u.searchParams.get("where") ?? "")?.[1];
+          const ref = whereRef();
+          // Test switch: the lookup does not see this order's invoice yet (two deliveries racing each other).
+          if (ref && ref === s.fail.xeroLookupBlindRef) return json(200, { Invoices: [] });
           return json(200, { Invoices: s.invoices.filter((i) => i.Reference === ref) });
         }
         if (req.method === "PUT") {
           // Real Xero answer when an account code does not exist in the organisation.
           if (s.fail.xeroReject) return json(400, { ErrorNumber: 10, Type: "ValidationException", Message: "A validation exception occurred", Elements: [{ ValidationErrors: [{ Message: "Account code '200' is not a valid code for this document." }] }] });
           const key = req.headers["idempotency-key"];
-          if (key && s.idem[key]) return json(200, s.idem[key]);
+          const again = remembered(key);
+          if (again) return json(200, again);
           const inv = body.Invoices[0];
-          const r2 = (n) => Math.round(n * 100) / 100;
-          const lines = inv.LineItems.map((l) => ({ ...l, LineAmount: r2(l.Quantity * l.UnitAmount - (l.DiscountAmount ?? 0)) }));
-          const lineSum = r2(lines.reduce((a, l) => a + l.LineAmount, 0)), tax = r2(lines.reduce((a, l) => a + (l.TaxAmount ?? 0), 0));
-          const Total = inv.LineAmountTypes === "Inclusive" ? lineSum : r2(lineSum + tax);
-          const saved = { ...inv, LineItems: lines, InvoiceID: `inv-${s.nextId++}`, InvoiceNumber: `INV-${String(s.invoices.length + 1).padStart(4, "0")}`, SubTotal: r2(Total - tax), TotalTax: tax, Total };
+          const { lines, tax, Total } = priced(inv);
+          const saved = { ...inv, Contact: contactFor(inv.Contact), LineItems: lines, InvoiceID: `inv-${s.nextId++}`, InvoiceNumber: `INV-${String(s.invoices.length + 1).padStart(4, "0")}`, SubTotal: r2(Total - tax), TotalTax: tax, Total };
           s.invoices.push(saved);
           const resp = { Status: "OK", Invoices: [saved] };
-          if (key) s.idem[key] = resp;
+          remember(key, resp);
           return json(200, resp);
         }
+      }
+      if (p === "/api.xro/2.0/CreditNotes") {
+        if (req.method === "GET") return json(200, { CreditNotes: s.creditNotes.filter((c) => c.Reference === whereRef()) });
+        if (req.method === "PUT") {
+          const key = req.headers["idempotency-key"];
+          const again = remembered(key);
+          if (again) return json(200, again);
+          const cn = body.CreditNotes[0];
+          const { lines, tax, Total } = priced(cn);
+          const saved = { ...cn, Contact: contactFor(cn.Contact), LineItems: lines, CreditNoteID: `cn-${s.nextId++}`, CreditNoteNumber: `CN-${String(s.creditNotes.length + 1).padStart(4, "0")}`, SubTotal: r2(Total - tax), TotalTax: tax, Total };
+          s.creditNotes.push(saved);
+          const resp = { Status: "OK", CreditNotes: [saved] };
+          remember(key, resp);
+          return json(200, resp);
+        }
+      }
+      // ---- Shopify Admin API: one order by id (the refund webhook carries only order_id) ----
+      m = p.match(/^\/admin\/api\/[0-9-]+\/orders\/(\d+)\.json$/);
+      if (m && req.method === "GET") {
+        const o = s.shopifyOrders[m[1]];
+        return o ? json(200, { order: o }) : json(404, { errors: "Not Found" });
       }
       // ---- the one action of workflow 04 (a naive receiver: it does NOT de-duplicate, like most CRMs and messaging APIs) ----
       if (req.method === "POST" && p === "/action") {
