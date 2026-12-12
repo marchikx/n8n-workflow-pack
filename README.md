@@ -8,7 +8,7 @@
 |---|---|---|
 | [`01_gmail_to_sheets_and_drive.json`](workflows/01_gmail_to_sheets_and_drive.json) | New Gmail email → one row in your Google Sheet (sender, subject, date, order number, amount) → every attachment saved to a Drive folder, its link written back to the row | [video](video/01_gmail_to_sheets_and_drive.mp4) |
 | [`02_form_lead_to_hubspot_no_duplicates.json`](workflows/02_form_lead_to_hubspot_no_duplicates.json) | Website form → HubSpot contact, matched by email **or** phone so the same person is never created twice; empty fields filled, existing values kept; the message added as a note | [video](video/02_form_lead_to_hubspot_no_duplicates.mp4) |
-| [`03_shopify_order_to_xero_invoice.json`](workflows/03_shopify_order_to_xero_invoice.json) | New Shopify order → Xero invoice, exactly once per order; products, discounts, shipping and tax copied over and the total checked against Shopify before and after; an order edited later with a new total raises an alert instead of a silent mismatch | [video](video/03_shopify_order_to_xero_invoice.mp4) |
+| [`03_shopify_order_to_xero_invoice.json`](workflows/03_shopify_order_to_xero_invoice.json) | New Shopify order → Xero invoice, exactly once per order; products, discounts, shipping and tax copied over and the total checked against Shopify before and after; an order edited later with a new total raises an alert instead of a silent mismatch; a repeat customer is matched to their Xero contact by email; each Shopify refund becomes one Xero credit note | [video](video/03_shopify_order_to_xero_invoice.mp4) |
 | [`04_webhook_twice_one_action.json`](workflows/04_webhook_twice_one_action.json) | Any webhook → one action per event, even when the sender delivers it two or three times: answers the sender at once, takes the event id (or a fingerprint of the body), checks it against n8n's own dedup history, and sends the action with an `Idempotency-Key`; a failed action becomes an alert carrying the full payload | — |
 
 **Discussed on the n8n community forum** (author: [Marchik](https://community.n8n.io/u/marchik)):
@@ -20,12 +20,12 @@
 Every workflow follows the same three rules:
 
 1. **Nothing is done twice.** An email already in the sheet is skipped; a lead that matches a contact by email or phone updates that contact; an order that already has an invoice is not invoiced again (and the create call carries an `Idempotency-Key`, so even a retried call makes one invoice).
-2. **Nothing is lost silently.** Every read and every write that is safe to repeat is retried (3 tries); creating a HubSpot contact is deliberately not retried blindly (a repeat could make a duplicate) and a refusal is handled instead. If a call still fails, you get a plain-English email saying what happened and what to do, with the data inside it (the full lead, the full row, the order number). Workflow 01 also writes each problem to an `Errors` tab.
+2. **Nothing is lost silently.** Every read and every write that is safe to repeat is retried (3 tries; Xero calls 5 tries, 5 s apart, to ride out its 60-calls-a-minute limit); creating a HubSpot contact is deliberately not retried blindly (a repeat could make a duplicate) and a refusal is handled instead. If a call still fails, you get a plain-English email saying what happened and what to do, with the data inside it (the full lead, the full row, the order number). Workflow 01 also writes each problem to an `Errors` tab.
 3. **Nothing wrong is written.** An unreadable email, a lead without an email or phone, an order whose lines do not add up to its total: each is stopped and explained instead of producing a bad row, contact or invoice. Sheet rows are written as plain text, so an email subject starting with `=` never turns into a formula. An unedited Settings node stops the workflow with "fill in …" instead of failing quietly.
 
 ## Tested, not just described
 
-`test/run.mjs` starts a separate n8n on this computer, imports the workflows and runs **38 scenarios** against a local stand-in for the Google, HubSpot and Xero APIs and a plain receiving endpoint (same paths and response shapes; `test/mock.mjs`). Nothing is sent to the internet. The same run happens in CI on every push ([`.github/workflows/test.yml`](.github/workflows/test.yml)).
+`test/run.mjs` starts a separate n8n on this computer, imports the workflows and runs **46 scenarios** against a local stand-in for the Google, HubSpot and Xero APIs and a plain receiving endpoint (same paths and response shapes; `test/mock.mjs`). Nothing is sent to the internet. The same run happens in CI on every push ([`.github/workflows/test.yml`](.github/workflows/test.yml)).
 
 | # | Scenario | Must happen |
 |---|---|---|
@@ -52,7 +52,7 @@ Every workflow follows the same three rules:
 | X2 | same order sent twice more | still one invoice |
 | X3 | Shopify test order | skipped |
 | X4 | lines do not add up to the order total | not invoiced; alert explains the difference |
-| X5 | Xero down | 3 tries; alert names the order |
+| X5 | Xero down | 5 tries; alert names the order |
 | X6 | EU order, tax included, EUR | invoice marked tax-inclusive, total 65.00, billed to the company |
 | X7 | order without an email (POS / phone order) | invoice created without an empty `EmailAddress` |
 | X8 | Xero refuses the invoice (400: account code not valid) | alert says "refused", quotes Xero's reason, says to fix Settings |
@@ -62,6 +62,14 @@ Every workflow follows the same three rules:
 | X12 | order placed after go-live, first seen as an update (paid later, or the create event was missed) | invoiced once, no alert |
 | X13 | another update while the same mismatch is open | no second alert |
 | X14 | invoiced order edited so its lines no longer add up (a tip: 77.50 → 82.50) | one alert naming both totals, still one invoice |
+| X15 | the same order delivered 3 times at once, all three lookups finding nothing (the race is made in the stand-in: the test runs one execution at a time) | 3 create calls with the same `Idempotency-Key`, one invoice, no alert |
+| X16 | the same order re-sent 7 minutes later, after Xero's 6-minute key window (the stand-in's clock moves) | the Reference lookup alone stops it: no create call |
+| X17 | repeat customer typed as `jane doe`, email in another case | invoice goes to the existing Xero contact (found by email), no second contact |
+| X18 | refund of one mug on #1001 | one credit note: 17.50, reference `#1001 refund 7001`, same contact as the invoice |
+| X18b | the same refund delivered twice more | still one credit note |
+| X19 | more mismatches than the alert memory holds (3 in the test, 1000 and 30 days in yours) | the oldest is forgotten, so the memory cannot grow without limit |
+| X20 | Xero answers 429 twice | retried, one invoice, no alert |
+| X20b | Xero answers 429 on every try | alert says the rate limit was hit and the order is not invoiced yet |
 | W1 | the same event delivered 3 times | the action runs once; every delivery gets 200 |
 | W2 | a different event | its own action |
 | W3 | no event id; same body again, fields in another order | still one action (fingerprint of the sorted body) |
@@ -70,7 +78,7 @@ Every workflow follows the same three rules:
 
 Plus four checks of the setup itself: **T00** proves that every Code node in the tested version is byte-for-byte the one in the files you import; **T03** proves the files you import stop with "fill in …" until Settings is edited; T01–T02 import and start n8n.
 
-**Result (n8n 2.34.4, 2026-12-11): 42 of 42 checks pass** — [`evidence/run-2026-12-11T23-33-17-260Z.json`](evidence/run-2026-12-11T23-33-17-260Z.json). Before the tip-after-invoice fix: 41 of 42, X14 red ([evidence](evidence/run-before-fix-tip-after-invoice-2026-12-11T23-22-22-442Z.json)). On 2026-12-09: 41 of 41 ([evidence](evidence/run-2026-12-09T22-28-30-703Z.json)). Before the edited-order fix: 38 of 39, X9 red ([evidence](evidence/run-before-fix-edited-order-2026-12-09T21-26-55-797Z.json)); before the pay-later fix: 39 of 41, X12 and X13 red ([evidence](evidence/run-before-fix-pay-later-2026-12-09T22-00-29-737Z.json)). Write-up: [order edited after its invoice](docs/failure-notes/order-edited-after-invoice.md). On 2026-12-08: 36 of 36 ([`evidence/run-2026-12-08T18-05-23-964Z.json`](evidence/run-2026-12-08T18-05-23-964Z.json)). Before workflow 04 was added: 31 of 31 on 2026-12-05 ([`evidence/run-2026-12-05T22-05-09-655Z.json`](evidence/run-2026-12-05T22-05-09-655Z.json)).
+**Result (n8n 2.34.4, 2026-12-12): 50 of 50 checks pass** — [`evidence/run-2026-12-12T00-37-00-478Z.json`](evidence/run-2026-12-12T00-37-00-478Z.json). Before the refund, contact, alert-memory and 429 changes: 44 of 50 ([evidence](evidence/run-before-fix-refunds-contacts-429-2026-12-12T00-26-24-616Z.json)); X15, X16 and X20 already passed, so the existing guards answered those questions. On 2026-12-11: 42 of 42 ([evidence](evidence/run-2026-12-11T23-33-17-260Z.json)). Before the tip-after-invoice fix: 41 of 42, X14 red ([evidence](evidence/run-before-fix-tip-after-invoice-2026-12-11T23-22-22-442Z.json)). On 2026-12-09: 41 of 41 ([evidence](evidence/run-2026-12-09T22-28-30-703Z.json)). Before the edited-order fix: 38 of 39, X9 red ([evidence](evidence/run-before-fix-edited-order-2026-12-09T21-26-55-797Z.json)); before the pay-later fix: 39 of 41, X12 and X13 red ([evidence](evidence/run-before-fix-pay-later-2026-12-09T22-00-29-737Z.json)). Write-up: [order edited after its invoice](docs/failure-notes/order-edited-after-invoice.md). On 2026-12-08: 36 of 36 ([`evidence/run-2026-12-08T18-05-23-964Z.json`](evidence/run-2026-12-08T18-05-23-964Z.json)). Before workflow 04 was added: 31 of 31 on 2026-12-05 ([`evidence/run-2026-12-05T22-05-09-655Z.json`](evidence/run-2026-12-05T22-05-09-655Z.json)).
 
 How it got there: the first run passed 21 of 23 (the "order number" pattern picked up the invoice number; fixed, [`evidence/run-2026-12-05T19-59-40-656Z.json`](evidence/run-2026-12-05T19-59-40-656Z.json)). Then two rounds of independent code review against the real APIs found problems the stand-in could not show: Drive refuses a second parent folder, `USER_ENTERED` turns a `=` subject into a formula, HubSpot stores phones as typed, Xero refusals were reported as "did not answer". All were fixed and each got its own test (G8, G9, H8, H9, X7, X8, T03). An automated security review then flagged that the public form could write a stranger's email onto a contact matched only by phone; fixed, test H10.
 
@@ -110,7 +118,7 @@ So the native triggers, the real logins and anything the stand-in is more lenien
 3. Choose your credentials on the trigger and on each HTTP node:
    - **01:** Gmail (read + send), Google Sheets, Google Drive. Set the Gmail search on the trigger (for example `label:invoices`).
    - **02:** a HubSpot private app token with scopes `crm.objects.contacts.read`, `crm.objects.contacts.write` (notes are created on contacts with the same app); a Header Auth credential on the webhook (header name + a long random value that your form sends); Gmail for alerts.
-   - **03:** Shopify (access token, `read_orders`), Xero OAuth2 with `accounting.transactions` and `accounting.contacts`; the tenant id is the `tenantId` returned by `GET https://api.xero.com/connections`; Gmail for alerts. Use account codes and a tax rate code that exist in your Xero chart. Pick the Shopify credential on both triggers ("new order" and "order updated"), and set `invoiceOrdersFrom` to the day you switch it on: updates of older orders never create invoices.
+   - **03:** Shopify (access token, `read_orders`), Xero OAuth2 with `accounting.transactions` and `accounting.contacts`; the tenant id is the `tenantId` returned by `GET https://api.xero.com/connections`; Gmail for alerts. Use account codes and a tax rate code that exist in your Xero chart. Pick the Shopify credential on the three triggers ("new order", "order updated", "refund created") and on **Get the order (Shopify)**; set `shopifyShop` (the part before `.myshopify.com`) and `invoiceOrdersFrom` to the day you switch it on: updates of older orders never create invoices.
 4. Run it on 5–20 real records (the acceptance test), then switch it on.
 
 Note for 01: the Gmail trigger remembers what it has already checked, so emails that arrive while Settings is still unfilled are not picked up later; fill Settings before activating.
