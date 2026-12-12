@@ -563,7 +563,8 @@ const want = $('Order to invoice').first().json;
 const order = $('Settings (edit me)').first().json;
 const norm = (v) => String(v ?? '').trim().toLowerCase().replace(/\\s+/g, ' ');
 const email = norm(want.invoice.Contact.EmailAddress);
-const verified = order.customer?.verified_email === true;
+// Shopify's verified flag is about customer.email, so it counts only when that is the address being matched.
+const verified = order.customer?.verified_email === true && norm(order.customer?.email) === email;
 const match = ($json.Contacts ?? []).find((c) => email && norm(c.EmailAddress) === email && c.ContactStatus !== 'ARCHIVED'
   && (verified || norm(c.Name) === norm(want.invoice.Contact.Name)));
 return [{ json: { invoice: match ? { ...want.invoice, Contact: { ContactID: match.ContactID } } : want.invoice, contact_matched: !!match } }];`;
