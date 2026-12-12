@@ -397,6 +397,14 @@ try {
   record("X17 repeat customer, name typed 'jane doe' and the email in another case -> invoice goes to the existing Xero contact (matched by email), no second contact",
     !!i17.ContactID && i17.ContactID === first17.ContactID && S.xeroContacts.length === contacts17, { contact: i17, first: first17.ContactID, newContacts: S.xeroContacts.length - contacts17 });
 
+  // X17b: at a guest checkout anyone can type someone else's email. Unverified email + another name must not land on that contact.
+  const contacts17b = S.xeroContacts.length;
+  await post("test-order", order(1019, { email: "jane.doe@example.com", customer: { first_name: "Mallory", last_name: "Smith", email: "jane.doe@example.com", verified_email: false } }));
+  await until(() => invoicesFor("#1019").length > 0); await settle();
+  const i17b = invoicesFor("#1019")[0]?.Contact ?? {};
+  record("X17b stranger types a known customer's email at a guest checkout (not verified, another name) -> invoice NOT put on that customer's Xero contact",
+    !!i17b.ContactID && i17b.ContactID !== first17.ContactID && i17b.Name === "Mallory Smith" && S.xeroContacts.length === contacts17b + 1, { contact: i17b, jane: first17.ContactID });
+
   // X18: a refund on #1001 (one mug back). Shopify's refunds/create payload carries only order_id, so the workflow reads the order first.
   S.shopifyOrders["1001"] = order(1001);
   const refund = { id: 7001, order_id: 1001, created_at: "2026-12-10T09:00:00-05:00", note: "damaged in transit",
