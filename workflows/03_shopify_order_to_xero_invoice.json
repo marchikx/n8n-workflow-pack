@@ -41,6 +41,22 @@
       }
     },
     {
+      "id": "a3000000-0000-4000-8000-000000000019",
+      "name": "Shopify: refund created",
+      "type": "n8n-nodes-base.shopifyTrigger",
+      "typeVersion": 1,
+      "position": [
+        -440,
+        440
+      ],
+      "webhookId": "b3000000-0000-4000-8000-000000000003",
+      "notes": "Each refund becomes one Xero credit note, on the contact of the order's invoice.",
+      "parameters": {
+        "authentication": "accessToken",
+        "topic": "refunds/create"
+      }
+    },
+    {
       "id": "a3000000-0000-4000-8000-000000000017",
       "name": "Mark as order update",
       "type": "n8n-nodes-base.code",
@@ -54,6 +70,19 @@
       }
     },
     {
+      "id": "a3000000-0000-4000-8000-000000000021",
+      "name": "Mark as refund",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -220,
+        440
+      ],
+      "parameters": {
+        "jsCode": "// Marks a refund so the workflow builds a credit note instead of an invoice.\nreturn $input.all().map((i) => ({ json: { ...i.json, _refund: true } }));"
+      }
+    },
+    {
       "id": "a3000000-0000-4000-8000-000000000003",
       "name": "Settings (edit me)",
       "type": "n8n-nodes-base.code",
@@ -63,9 +92,43 @@
         0
       ],
       "parameters": {
-        "jsCode": "// THE ONLY NODE YOU NEED TO EDIT.\nconst CFG = {\n  xeroTenantId: \"PUT-YOUR-XERO-TENANT-ID\", // Xero organisation id\n  salesAccountCode: '200',      // revenue account for products\n  shippingAccountCode: '200',   // revenue account for shipping\n  taxType: 'OUTPUT',            // Xero tax rate code; the tax amount itself is copied from Shopify\n  invoiceStatus: 'DRAFT',       // DRAFT = your accountant approves; AUTHORISED = final at once\n  dueDays: 14,\n  skipTestOrders: true,\n  onlyPaid: false,              // true = invoice only orders already marked paid\n  invoiceOrdersFrom: \"PUT-YOUR-GO-LIVE-DATE\", // YYYY-MM-DD; edits of older orders never create invoices\n  alertEmail: \"you@example.com\",\n};\n// Stops at once (red run in Executions) if the placeholders above were not replaced.\nconst unset = Object.entries(CFG).filter(([, v]) => typeof v === 'string' && (v.startsWith('PUT-YOUR') || v === 'you@example.com'));\nif (unset.length) throw new Error('Settings (edit me): fill in ' + unset.map(([k]) => k).join(', '));\nreturn $input.all().map((i) => ({ json: { ...i.json, _cfg: CFG } }));"
+        "jsCode": "// THE ONLY NODE YOU NEED TO EDIT.\nconst CFG = {\n  xeroTenantId: \"PUT-YOUR-XERO-TENANT-ID\", // Xero organisation id\n  salesAccountCode: '200',      // revenue account for products\n  shippingAccountCode: '200',   // revenue account for shipping\n  taxType: 'OUTPUT',            // Xero tax rate code; the tax amount itself is copied from Shopify\n  invoiceStatus: 'DRAFT',       // DRAFT = your accountant approves; AUTHORISED = final at once\n  dueDays: 14,\n  skipTestOrders: true,\n  onlyPaid: false,              // true = invoice only orders already marked paid\n  invoiceOrdersFrom: \"PUT-YOUR-GO-LIVE-DATE\", // YYYY-MM-DD; edits of older orders never create invoices\n  shopifyShop: \"PUT-YOUR-SHOP-NAME\", // the part before .myshopify.com; refunds read their order from it\n  alertMemory: 1000,            // \"order changed after invoicing\" alerts remembered, so each mismatch is sent once\n  alertMemoryDays: 30,          // ...and for how long\n  alertEmail: \"you@example.com\",\n};\n// Stops at once (red run in Executions) if the placeholders above were not replaced.\nconst unset = Object.entries(CFG).filter(([, v]) => typeof v === 'string' && (v.startsWith('PUT-YOUR') || v === 'you@example.com'));\nif (unset.length) throw new Error('Settings (edit me): fill in ' + unset.map(([k]) => k).join(', '));\nreturn $input.all().map((i) => ({ json: { ...i.json, _cfg: CFG } }));"
       },
       "notes": "The only node to edit: sheet, folder, alert address, extra columns."
+    },
+    {
+      "id": "a3000000-0000-4000-8000-000000000022",
+      "name": "Refund?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        110,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c3000000-0000-4000-8000-000000000005",
+              "leftValue": "={{ $json._refund === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
     },
     {
       "id": "a3000000-0000-4000-8000-000000000004",
@@ -188,8 +251,8 @@
         }
       },
       "retryOnFail": true,
-      "maxTries": 3,
-      "waitBetweenTries": 1500,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
       "onError": "continueErrorOutput",
       "notes": "Shopify can send the same order twice; this check makes sure it is invoiced once."
     },
@@ -247,7 +310,100 @@
         -20
       ],
       "parameters": {
-        "jsCode": "// The order already has an invoice (or this is an edit). If Shopify's total moved, say so; never edit Xero silently.\nconst want = $('Order to invoice').first().json;\nconst found = $json.Invoices ?? [];\nconst inv = found.find((i) => !['VOIDED', 'DELETED'].includes(i.Status)) ?? found[0];\nif (!inv) return []; // an edit of an order placed before go-live and never invoiced here: leave it alone\nif (Math.abs(Number(inv.Total) - want.order_total) <= 0.01) return [];\n// One alert per mismatch: later updates (fulfilment, tags) of the same order must not repeat it.\nconst sent = $getWorkflowStaticData('global');\nconst key = 'mismatch ' + want.ref + ' ' + inv.Total + ' -> ' + want.order_total;\nif (sent[key]) return [];\nsent[key] = new Date().toISOString();\nreturn [{ json: { kind: 'order changed after invoicing', ref: want.ref,\n  message: 'Order ' + want.ref + ' changed after it was invoiced: the Shopify total is now ' + want.order_total + ', Xero invoice ' + (inv.InvoiceNumber ?? inv.InvoiceID ?? '?') + ' (' + (inv.Status ?? '?') + ') is ' + inv.Total + '. Nothing was changed in Xero: edit the draft, or raise a credit note if it is already approved.',\n  detail: 'InvoiceID ' + (inv.InvoiceID ?? '-') } }];"
+        "jsCode": "// The order already has an invoice (or this is an edit). If Shopify's total moved, say so; never edit Xero silently.\nconst want = $('Order to invoice').first().json;\nconst found = $json.Invoices ?? [];\nconst inv = found.find((i) => !['VOIDED', 'DELETED'].includes(i.Status)) ?? found[0];\nif (!inv) return []; // an edit of an order placed before go-live and never invoiced here: leave it alone\nif (Math.abs(Number(inv.Total) - want.order_total) <= 0.01) return [];\n// One alert per mismatch: later updates (fulfilment, tags) of the same order must not repeat it.\n// The memory is bounded (Settings: alertMemory entries, alertMemoryDays), so it cannot grow forever.\nconst cfg = $('Settings (edit me)').first().json._cfg;\nconst sent = $getWorkflowStaticData('global');\nconst now = Date.now();\nconst mine = () => Object.keys(sent).filter((k) => k.startsWith('mismatch '));\nfor (const k of mine()) if (now - Date.parse(sent[k]) > cfg.alertMemoryDays * 86400000) delete sent[k];\nconst key = 'mismatch ' + want.ref + ' ' + inv.Total + ' -> ' + want.order_total;\nif (sent[key]) return [];\nsent[key] = new Date(now).toISOString();\nconst oldestFirst = mine().sort((a, b) => Date.parse(sent[a]) - Date.parse(sent[b]));\nfor (const k of oldestFirst.slice(0, Math.max(0, oldestFirst.length - cfg.alertMemory))) delete sent[k];\nreturn [{ json: { kind: 'order changed after invoicing', ref: want.ref,\n  message: 'Order ' + want.ref + ' changed after it was invoiced: the Shopify total is now ' + want.order_total + ', Xero invoice ' + (inv.InvoiceNumber ?? inv.InvoiceID ?? '?') + ' (' + (inv.Status ?? '?') + ') is ' + inv.Total + '. Nothing was changed in Xero: edit the draft, or raise a credit note if it is already approved.',\n  detail: 'InvoiceID ' + (inv.InvoiceID ?? '-') } }];"
+      }
+    },
+    {
+      "id": "a3000000-0000-4000-8000-000000000023",
+      "name": "Has an email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1000,
+        -260
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c3000000-0000-4000-8000-000000000006",
+              "leftValue": "={{ !!$('Order to invoice').first().json.invoice.Contact.EmailAddress }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a3000000-0000-4000-8000-000000000024",
+      "name": "Find Xero contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        -360
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.xero.com/api.xro/2.0/Contacts",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "xeroOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "searchTerm",
+              "value": "={{ $('Order to invoice').first().json.invoice.Contact.EmailAddress }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "xero-tenant-id",
+              "value": "={{ $('Settings (edit me)').first().json._cfg.xeroTenantId }}"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "notes": "Finds an existing contact with the customer's email, so a repeat customer is not created twice."
+    },
+    {
+      "id": "a3000000-0000-4000-8000-000000000025",
+      "name": "Use existing contact",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1220,
+        -260
+      ],
+      "parameters": {
+        "jsCode": "// Repeat customers: Xero matches a contact given by name on the exact name only, so 'jane doe' would become a second\n// contact next to 'Jane Doe'. A Xero contact with the same email (any letter case) is used by its ContactID instead.\nconst want = $('Order to invoice').first().json;\nconst email = String(want.invoice.Contact.EmailAddress ?? '').trim().toLowerCase();\nconst same = ($json.Contacts ?? []).filter((c) => email && String(c.EmailAddress ?? '').trim().toLowerCase() === email && c.ContactStatus !== 'ARCHIVED');\nreturn [{ json: { invoice: same.length ? { ...want.invoice, Contact: { ContactID: same[0].ContactID } } : want.invoice, contact_matched: same.length > 0 } }];"
       }
     },
     {
@@ -256,7 +412,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1100,
+        1340,
         -200
       ],
       "parameters": {
@@ -284,7 +440,44 @@
         "sendBody": true,
         "contentType": "json",
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ Invoices: [ $('Order to invoice').first().json.invoice ] }) }}",
+        "jsonBody": "={{ JSON.stringify({ Invoices: [ $json.invoice ?? $('Order to invoice').first().json.invoice ] }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "notes": "Safe to retry: the Idempotency-Key makes Xero create the invoice once even if a retry repeats the call (Xero keeps the key 6 minutes)."
+    },
+    {
+      "id": "a3000000-0000-4000-8000-000000000010",
+      "name": "Check total in Xero",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        -200
+      ],
+      "parameters": {
+        "jsCode": "// Xero calculates the total itself: compare it with the Shopify total so a wrong invoice never goes unnoticed.\nconst want = $('Order to invoice').first().json;\nconst inv = ($json.Invoices ?? [])[0] ?? {};\nif (inv.InvoiceID && Math.abs(Number(inv.Total) - want.order_total) <= 0.01) return [];\nreturn [{ json: { kind: 'invoice total differs', ref: want.ref,\n  message: 'Invoice for order ' + want.ref + ' was created in Xero as ' + (inv.Status ?? '?') + ', but its total ' + inv.Total + ' is not the order total ' + want.order_total + '. Please check it before sending.',\n  detail: 'InvoiceID ' + (inv.InvoiceID ?? '-') } }];"
+      }
+    },
+    {
+      "id": "a3000000-0000-4000-8000-000000000026",
+      "name": "Get the order (Shopify)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        560
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://{{ $json._cfg.shopifyShop }}.myshopify.com/admin/api/2024-10/orders/{{ $json.order_id }}.json",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "shopifyAccessTokenApi",
         "options": {
           "timeout": 30000
         }
@@ -293,45 +486,247 @@
       "maxTries": 3,
       "waitBetweenTries": 1500,
       "onError": "continueErrorOutput",
-      "notes": "Safe to retry: the Idempotency-Key makes Xero create the invoice once even if a retry repeats the call."
+      "notes": "Shopify's refund webhook carries only order_id; the order gives the number, currency and tax mode."
     },
     {
-      "id": "a3000000-0000-4000-8000-000000000010",
-      "name": "Check total in Xero",
+      "id": "a3000000-0000-4000-8000-000000000027",
+      "name": "Refund to credit note",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        560
+      ],
+      "parameters": {
+        "jsCode": "// Shopify refund -> Xero credit note. Lines come from the refund; they must add up to the money actually refunded.\nconst cfg = $('Settings (edit me)').first().json._cfg;\nconst rf = $('Settings (edit me)').first().json;\nconst o = $json.order ?? {};\nconst r2 = (n) => Math.round(Number(n) * 100) / 100;\nconst sum = (a, f) => r2(a.reduce((s, x) => s + Number(f(x) || 0), 0));\nconst ref = String(o.name ?? '');\nconst problems = [];\nif (!rf.id) problems.push('the refund has no id');\nif (!ref) problems.push('its order was not found in Shopify');\nconst lines = (rf.refund_line_items ?? []).map((r) => {\n  const li = r.line_item ?? {}, qty = Number(r.quantity), sub = Number(r.subtotal);\n  return { Description: 'Refund: ' + [li.title, li.variant_title].filter(Boolean).join(' - ') + (li.sku ? ' (SKU ' + li.sku + ')' : ''), Quantity: qty, UnitAmount: r2(sub / qty),\n    AccountCode: cfg.salesAccountCode, TaxType: cfg.taxType, TaxAmount: r2(r.total_tax), _net: r2(sub) };\n});\nfor (const a of rf.order_adjustments ?? []) {\n  const amount = r2(-Number(a.amount)), tax = r2(-Number(a.tax_amount ?? 0));\n  if (a.kind === 'shipping_refund' && amount > 0) lines.push({ Description: 'Refund: shipping', Quantity: 1, UnitAmount: amount, AccountCode: cfg.shippingAccountCode, TaxType: cfg.taxType, TaxAmount: tax, _net: amount });\n}\nconst refunded = sum((rf.transactions ?? []).filter((t) => t.kind === 'refund' && t.status === 'success'), (t) => t.amount);\nconst net = sum(lines, (l) => l._net), tax = sum(lines, (l) => l.TaxAmount);\nconst computed = o.taxes_included ? net : r2(net + tax);\nif (!lines.length) problems.push('the refund has no product or shipping lines (an amount-only refund)');\nif (lines.length && Math.abs(computed - refunded) > 0.01) problems.push('credit note lines add up to ' + computed + ' but ' + refunded + ' was refunded');\nif (problems.length) return [{ json: { outcome: 'problem', ref: ref || '?', reason: problems.join('; ') } }];\nconst reference = ref + ' refund ' + rf.id;\nreturn [{ json: { outcome: 'credit', ref, reference, refund_total: refunded, idempotency_key: 'shopify-refund-' + rf.id,\n  credit: { Type: 'ACCRECCREDIT', Date: String(rf.created_at ?? new Date().toISOString()).slice(0, 10), Reference: reference, CurrencyCode: o.currency,\n    LineAmountTypes: o.taxes_included ? 'Inclusive' : 'Exclusive', Status: cfg.invoiceStatus, LineItems: lines.map(({ _net, ...l }) => l) } } }];"
+      }
+    },
+    {
+      "id": "a3000000-0000-4000-8000-000000000028",
+      "name": "Credit it?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        560
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c3000000-0000-4000-8000-000000000007",
+              "leftValue": "={{ $json.outcome }}",
+              "rightValue": "credit",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a3000000-0000-4000-8000-000000000029",
+      "name": "Invoice for this order",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        460
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.xero.com/api.xro/2.0/Invoices",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "xeroOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "where",
+              "value": "={{ 'Reference==\"' + $json.ref + '\"' }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "xero-tenant-id",
+              "value": "={{ $('Settings (edit me)').first().json._cfg.xeroTenantId }}"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "a3000000-0000-4000-8000-000000000030",
+      "name": "Already credited?",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        460
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.xero.com/api.xro/2.0/CreditNotes",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "xeroOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "where",
+              "value": "={{ 'Reference==\"' + $('Refund to credit note').first().json.reference + '\"' }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "xero-tenant-id",
+              "value": "={{ $('Settings (edit me)').first().json._cfg.xeroTenantId }}"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "notes": "Shopify can send the same refund twice; this check makes sure it is credited once."
+    },
+    {
+      "id": "a3000000-0000-4000-8000-000000000031",
+      "name": "Credit note to send",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
         1320,
-        -200
+        460
       ],
       "parameters": {
-        "jsCode": "// Xero calculates the total itself: compare it with the Shopify total so a wrong invoice never goes unnoticed.\nconst want = $('Order to invoice').first().json;\nconst inv = ($json.Invoices ?? [])[0] ?? {};\nif (inv.InvoiceID && Math.abs(Number(inv.Total) - want.order_total) <= 0.01) return [];\nreturn [{ json: { kind: 'invoice total differs', ref: want.ref,\n  message: 'Invoice for order ' + want.ref + ' was created in Xero as ' + (inv.Status ?? '?') + ', but its total ' + inv.Total + ' is not the order total ' + want.order_total + '. Please check it before sending.',\n  detail: 'InvoiceID ' + (inv.InvoiceID ?? '-') } }];"
+        "jsCode": "// Credit note once per refund: none with this reference yet. It goes to the contact of the order's invoice.\nconst want = $('Refund to credit note').first().json;\nif (($json.CreditNotes ?? []).some((c) => !['VOIDED', 'DELETED'].includes(c.Status))) return [];\nconst inv = ($('Invoice for this order').first().json.Invoices ?? []).find((i) => !['VOIDED', 'DELETED'].includes(i.Status));\nif (!inv) return [{ json: { outcome: 'problem', ref: want.ref, reason: 'no Xero invoice was found for this order, so the refund of ' + want.refund_total + ' has no contact to go to' } }];\nreturn [{ json: { ...want, credit: { ...want.credit, Contact: { ContactID: inv.Contact.ContactID } } } }];"
       }
+    },
+    {
+      "id": "a3000000-0000-4000-8000-000000000032",
+      "name": "Ready to credit?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1540,
+        460
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c3000000-0000-4000-8000-000000000008",
+              "leftValue": "={{ $json.outcome }}",
+              "rightValue": "credit",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a3000000-0000-4000-8000-000000000033",
+      "name": "Create credit note in Xero",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        400
+      ],
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://api.xero.com/api.xro/2.0/CreditNotes",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "xeroOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "xero-tenant-id",
+              "value": "={{ $('Settings (edit me)').first().json._cfg.xeroTenantId }}"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.idempotency_key }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ CreditNotes: [ $json.credit ] }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "notes": "Keyed by the Shopify refund id, so a retried call makes one credit note."
     },
     {
       "id": "a3000000-0000-4000-8000-000000000011",
-      "name": "Explain order problem",
+      "name": "Explain problem",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        880,
-        300
+        1320,
+        160
       ],
       "parameters": {
-        "jsCode": "const o = $('Order to invoice').first().json;\nreturn $input.all().map((it) => {\n  const e = it.json.error ?? {};\n  const raw = typeof e === 'string' ? e : JSON.stringify(e);\n  // HTTP status and Xero's own reasons (ValidationErrors[].Message), when the error carries them.\n  const status = String(e.httpCode ?? e.status ?? (/(^|[^0-9])([45][0-9][0-9])([^0-9]|$)/.exec(raw) ?? [])[2] ?? '');\n  const refused = status.startsWith('4') && status !== '429';\n  const reasons = [...raw.matchAll(/Message[^A-Za-z]{0,12}([A-Za-z0-9'][^\"]{2,200})/g)]\n    .map((m) => m[1].split(String.fromCharCode(92))[0]).filter((m) => m !== 'A validation exception occurred');\n  return { json: { kind: \"order not invoiced\", ref: o.ref,\n    message: 'Order ' + o.ref + ' was NOT invoiced: ' + o.reason + '. Please create this invoice by hand.',\n    detail: (reasons.length ? 'Xero says: ' + [...new Set(reasons)].join('; ') + ' | ' : '') + 'HTTP ' + (status || '-') + ' | ' + String(e.message ?? o.reason ?? '').slice(0, 200) } };\n});"
-      }
-    },
-    {
-      "id": "a3000000-0000-4000-8000-000000000012",
-      "name": "Explain Xero problem",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [
-        1100,
-        60
-      ],
-      "parameters": {
-        "jsCode": "const o = $('Order to invoice').first().json;\nreturn $input.all().map((it) => {\n  const e = it.json.error ?? {};\n  const raw = typeof e === 'string' ? e : JSON.stringify(e);\n  // HTTP status and Xero's own reasons (ValidationErrors[].Message), when the error carries them.\n  const status = String(e.httpCode ?? e.status ?? (/(^|[^0-9])([45][0-9][0-9])([^0-9]|$)/.exec(raw) ?? [])[2] ?? '');\n  const refused = status.startsWith('4') && status !== '429';\n  const reasons = [...raw.matchAll(/Message[^A-Za-z]{0,12}([A-Za-z0-9'][^\"]{2,200})/g)]\n    .map((m) => m[1].split(String.fromCharCode(92))[0]).filter((m) => m !== 'A validation exception occurred');\n  return { json: { kind: \"Xero problem\", ref: o.ref,\n    message: (refused ? 'Xero refused the invoice for order ' + o.ref + ' (see details: usually an account code, tax rate or currency that does not exist in your Xero). Fix it in Settings, then re-run this execution.' : 'Xero did not answer (3 tries), so order ' + o.ref + ' is NOT invoiced yet. Re-run this execution from the Executions list once Xero works.'),\n    detail: (reasons.length ? 'Xero says: ' + [...new Set(reasons)].join('; ') + ' | ' : '') + 'HTTP ' + (status || '-') + ' | ' + String(e.message ?? o.reason ?? '').slice(0, 200) } };\n});"
+        "jsCode": "// Every failure of this workflow ends here and becomes one plain-English alert: an order or refund our own\n// checks stopped, or a Shopify / Xero call that failed after its retries.\nconst ran = (n) => ($(n).isExecuted ? $(n).first().json : null);\nconst order = ran('Order to invoice'), refund = ran('Refund to credit note');\nconst isRefund = $('Get the order (Shopify)').isExecuted;\nconst ref = (isRefund ? refund?.ref : order?.ref) || (isRefund ? 'of refund ' + ($('Settings (edit me)').first().json.id ?? '?') : '?');\nconst subject = isRefund ? 'the refund for order ' + ref : 'order ' + ref;\nconst notDone = isRefund ? 'the refund for order ' + ref + ' is NOT credited in Xero' : 'order ' + ref + ' is NOT invoiced';\nreturn $input.all().map((it) => {\n  const j = it.json;\n  if (!j.error) {\n    return { json: { kind: isRefund ? 'refund not credited' : 'order not invoiced', ref,\n      message: (isRefund ? 'The refund for order ' + ref + ' was NOT credited in Xero: ' : 'Order ' + ref + ' was NOT invoiced: ') + j.reason + '. Please ' + (isRefund ? 'create the credit note' : 'create this invoice') + ' by hand.',\n      detail: j.reason } };\n  }\n  const e = j.error;\n  const raw = typeof e === 'string' ? e : JSON.stringify(e);\n  // HTTP status and Xero's own reasons (ValidationErrors[].Message), when the error carries them.\n  const status = String(e.httpCode ?? e.status ?? (/(^|[^0-9])([45][0-9][0-9])([^0-9]|$)/.exec(raw) ?? [])[2] ?? '');\n  const atShopify = $prevNode.name.includes('Shopify');\n  const app = atShopify ? 'Shopify' : 'Xero';\n  const reasons = [...raw.matchAll(/Message[^A-Za-z]{0,12}([A-Za-z0-9'][^\"]{2,200})/g)]\n    .map((m) => m[1].split(String.fromCharCode(92))[0]).filter((m) => m !== 'A validation exception occurred');\n  const message = status === '429'\n    ? app + \"'s rate limit was hit (HTTP 429 on every try), so \" + notDone + ' yet. Re-run this execution from the Executions list in a minute or two.'\n    : status.startsWith('4')\n      ? app + ' refused the ' + (isRefund ? 'credit note' : 'invoice') + ' for ' + subject + ' (see details: usually an account code, tax rate, currency or permission that does not exist in your ' + app + '). Fix it in Settings, then re-run this execution.'\n      : app + ' did not answer (' + (atShopify ? 3 : 5) + ' tries), so ' + notDone + ' yet. Re-run this execution from the Executions list once ' + app + ' works.';\n  return { json: { kind: app + ' problem', ref, message,\n    detail: (reasons.length ? app + ' says: ' + [...new Set(reasons)].join('; ') + ' | ' : '') + 'HTTP ' + (status || '-') + ' | ' + String(e.message ?? '').slice(0, 200) } };\n});"
       }
     },
     {
@@ -340,7 +735,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1540,
+        1760,
         160
       ],
       "parameters": {
@@ -353,7 +748,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1760,
+        1980,
         160
       ],
       "parameters": {
@@ -399,7 +794,29 @@
         ]
       ]
     },
+    "Shopify: refund created": {
+      "main": [
+        [
+          {
+            "node": "Mark as refund",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
     "Mark as order update": {
+      "main": [
+        [
+          {
+            "node": "Settings (edit me)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark as refund": {
       "main": [
         [
           {
@@ -412,6 +829,24 @@
     },
     "Settings (edit me)": {
       "main": [
+        [
+          {
+            "node": "Refund?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Refund?": {
+      "main": [
+        [
+          {
+            "node": "Get the order (Shopify)",
+            "type": "main",
+            "index": 0
+          }
+        ],
         [
           {
             "node": "Order to invoice",
@@ -454,7 +889,7 @@
       "main": [
         [
           {
-            "node": "Explain order problem",
+            "node": "Explain problem",
             "type": "main",
             "index": 0
           }
@@ -473,7 +908,7 @@
         ],
         [
           {
-            "node": "Explain Xero problem",
+            "node": "Explain problem",
             "type": "main",
             "index": 0
           }
@@ -484,7 +919,7 @@
       "main": [
         [
           {
-            "node": "Create invoice in Xero",
+            "node": "Has an email?",
             "type": "main",
             "index": 0
           }
@@ -492,6 +927,53 @@
         [
           {
             "node": "Changed since invoiced?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has an email?": {
+      "main": [
+        [
+          {
+            "node": "Find Xero contact",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Use existing contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Xero contact": {
+      "main": [
+        [
+          {
+            "node": "Use existing contact",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Explain problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Use existing contact": {
+      "main": [
+        [
+          {
+            "node": "Create invoice in Xero",
             "type": "main",
             "index": 0
           }
@@ -520,7 +1002,7 @@
         ],
         [
           {
-            "node": "Explain Xero problem",
+            "node": "Explain problem",
             "type": "main",
             "index": 0
           }
@@ -538,18 +1020,131 @@
         ]
       ]
     },
-    "Explain order problem": {
+    "Get the order (Shopify)": {
       "main": [
         [
           {
-            "node": "Build alert email",
+            "node": "Refund to credit note",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Explain problem",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Explain Xero problem": {
+    "Refund to credit note": {
+      "main": [
+        [
+          {
+            "node": "Credit it?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Credit it?": {
+      "main": [
+        [
+          {
+            "node": "Invoice for this order",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Explain problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Invoice for this order": {
+      "main": [
+        [
+          {
+            "node": "Already credited?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Explain problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already credited?": {
+      "main": [
+        [
+          {
+            "node": "Credit note to send",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Explain problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Credit note to send": {
+      "main": [
+        [
+          {
+            "node": "Ready to credit?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ready to credit?": {
+      "main": [
+        [
+          {
+            "node": "Create credit note in Xero",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Explain problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create credit note in Xero": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Explain problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Explain problem": {
       "main": [
         [
           {
