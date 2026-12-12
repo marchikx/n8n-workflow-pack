@@ -405,6 +405,13 @@ try {
   record("X17b stranger types a known customer's email at a guest checkout (not verified, another name) -> invoice NOT put on that customer's Xero contact",
     !!i17b.ContactID && i17b.ContactID !== first17.ContactID && i17b.Name === "Mallory Smith" && S.xeroContacts.length === contacts17b + 1, { contact: i17b, jane: first17.ContactID });
 
+  // X17c: Shopify's verified flag is about customer.email; an order email that differs from it is not verified.
+  await post("test-order", order(1020, { email: "jane.doe@example.com", customer: { first_name: "Mallory", last_name: "Smith", email: "mallory@example.net", verified_email: true } }));
+  await until(() => invoicesFor("#1020").length > 0); await settle();
+  const i17c = invoicesFor("#1020")[0]?.Contact ?? {};
+  record("X17c order email = a known customer's, but the verified address on the Shopify account is another one -> invoice NOT put on that customer's contact",
+    !!i17c.ContactID && i17c.ContactID !== first17.ContactID, { contact: i17c, jane: first17.ContactID });
+
   // X18: a refund on #1001 (one mug back). Shopify's refunds/create payload carries only order_id, so the workflow reads the order first.
   S.shopifyOrders["1001"] = order(1001);
   const refund = { id: 7001, order_id: 1001, created_at: "2026-12-10T09:00:00-05:00", note: "damaged in transit",
