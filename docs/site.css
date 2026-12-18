@@ -29,6 +29,22 @@ section{margin-top:3.5rem}
 .price{font-weight:800;font-size:2.6rem;line-height:1;color:var(--once);margin:0}
 .mail{display:inline-block;margin-top:1.1rem;font-weight:600;font-size:1.15rem}
 .note{color:var(--muted)}
+.proof{margin:1rem 0 0;border-left:4px solid var(--once);padding:.1rem 0 .1rem 1rem}
+.proof p{margin:0 0 .5rem}
+.contact{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1rem;margin:.8rem 0 0}
+.contact .mail{margin-top:0}
+.copy{font:600 .95rem/1 "Public Sans",system-ui,sans-serif;color:var(--ledger);background:var(--card);border:1px solid var(--ledger);border-radius:4px;padding:.7rem .9rem;min-height:44px;cursor:pointer}
+.copy:hover{background:#E6EEF6}
+.copy:focus-visible{outline:3px solid var(--ledger);outline-offset:3px}
+.copied{color:var(--once);font-weight:600}
+.hint{color:var(--muted);font-size:.95rem;margin:.4rem 0 0}
+.qa dt{font-weight:600;margin-top:1.3rem}
+.qa dd{margin:.3rem 0 0;max-width:68ch}
+.qa ul{margin:.4rem 0 0;padding-left:1.2rem}
+.qa li{margin-bottom:.3rem}
+.runs{list-style:none;margin:0 0 1rem;padding:0}
+.runs li{background:var(--card);border:1px solid var(--rule);padding:1rem 1.1rem .2rem;margin-bottom:.8rem}
+.runs h3{font-size:1.05rem;margin:0 0 .4rem}
 table{width:100%;border-collapse:collapse;margin:0 0 1rem;font-size:.97rem}
 th,td{text-align:left;vertical-align:top;padding:.6rem .5rem;border-bottom:1px solid var(--rule)}
 th{font-weight:600;color:var(--muted)}
