@@ -12,6 +12,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
+      - name: Live-run tools (proxy, sanitizer)
+        run: node --test examples/live-shopify-xero/proxy.test.mjs examples/live-shopify-xero/sanitize.test.mjs
       - run: npm install -g n8n@2.34.4
       - name: Generated workflows match build/build.mjs
         run: |

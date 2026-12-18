@@ -114,7 +114,11 @@ try {
   while (Date.now() - ts < 300000) { try { const r = await fetch(`${BASE}/test-order`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }); if (r.status !== 404) { hooks = true; break; } } catch {} await sleep(2000); }
   record("T02 n8n started, webhooks registered", hooks, `${Math.round((Date.now() - ts) / 1000)} s`);
   if (!hooks) throw new Error("webhooks were not registered");
-  await sleep(3000); mock.reset();
+  // The warm-up POSTs above start real executions of workflow 03 (an empty order ends in an alert email).
+  // On a slow machine they finish after a fixed pause, so wait until the stub has been quiet for 5 s before counting anything.
+  for (let seen = -1, tq = Date.now(); S.calls.length !== seen && Date.now() - tq < 120000; ) { seen = S.calls.length; await sleep(5000); }
+  console.log(`warm-up executions made ${S.calls.length} stub calls (${S.mails.length} alert emails); cleared`);
+  mock.reset();
 
   // ===================== 01 Gmail -> Sheets -> Drive =====================
   S.sheets.Emails = [["message_id", "received_at", "from_email", "from_name", "subject", "order_number", "amount", "attachments", "drive_links", "status"]];
