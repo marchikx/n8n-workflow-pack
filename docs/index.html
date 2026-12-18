@@ -21,8 +21,8 @@
       <p><strong>Tested on a free HubSpot account, 14 Dec 2026:</strong> the same email sent twice still left one contact (HubSpot: 409, then an update). <a href="https://github.com/marchikx/n8n-crm-control-plane/blob/main/examples/hubspot-live/evidence/run-2026-12-14T10-11-26-293Z.jsonl">Run log</a></p>
       <p>When something breaks, I reproduce it in a test first, then fix it. <a href="#wrong">Three failures from my own builds, written up that way</a>.</p>
     </div>
-    <p class="contact"><a class="mail" href="mailto:andrii@solurasystems.com?subject=n8n%20workflow">andrii@solurasystems.com</a> <button type="button" class="copy" data-copy="andrii@solurasystems.com" hidden>Copy address</button> <span class="copied" role="status" aria-live="polite"></span></p>
-    <p class="hint">The address opens your email app with the subject filled in.</p>
+    <p class="contact"><a class="mail" href="mailto:andrii@solurasystems.com?body=What%20goes%20wrong%3A%0A%0AHow%20often%3A%0A%0AWhich%20apps%3A%0A%0A&subject=n8n%20workflow">andrii@solurasystems.com</a> <button type="button" class="copy" data-copy="andrii@solurasystems.com" hidden>Copy address</button> <span class="copied" role="status" aria-live="polite"></span></p>
+    <p class="hint">The address opens your email with the subject and three short questions filled in. No workflow file is needed for a first reply.</p>
 
     <figure class="ledger" aria-label="Example: three deliveries of the same webhook produce one invoice">
       <ol>
@@ -52,7 +52,7 @@
     <h2 id="ask-h">Before you write</h2>
     <dl class="qa">
       <dt>Examples or a portfolio?</dt>
-      <dd>Four workflows with their tests are <a href="#tests-h">below</a>, two libraries ran against HubSpot and Stripe (<a href="#live-h">runs and logs</a>), and there is a <a href="diagnosis.html">sample diagnosis</a>.</dd>
+      <dd>Four workflows with their tests are <a href="#tests-h">below</a>, two libraries ran against HubSpot and Stripe (<a href="#live-h">runs and logs</a>), and there is a <a href="diagnosis.html">sample diagnosis</a>. On the n8n forum, one of my answers was marked as the solution: <a href="https://community.n8n.io/t/321811/8">a Microsoft Teams trigger, October 2026</a>.</dd>
       <dt>How does pricing work?</dt>
       <dd>The diagnosis is $150, paid after you have read it, and it ends with a fixed price for the fix. A new build gets a fixed price per stage, agreed in writing before I start.</dd>
       <dt>What is your availability?</dt>
@@ -89,7 +89,7 @@
         <tr><td><a href="https://github.com/marchikx/n8n-workflow-pack/blob/main/workflows/01_gmail_to_sheets_and_drive.json">Gmail → Sheets + Drive, one row per email</a></td><td>9</td><td>“already in the sheet?” check: one email made 2 rows and 4 files</td></tr>
       </tbody>
     </table>
-    <p>Latest run, 12 December 2026: 52 of 52 checks pass (<a href="https://github.com/marchikx/n8n-workflow-pack/blob/main/evidence/run-2026-12-12T01-37-28-523Z.json">evidence file</a>). Newest fix: <a href="https://github.com/marchikx/n8n-workflow-pack/blob/main/docs/failure-notes/order-edited-after-invoice.md">a Shopify order edited after its Xero invoice</a>. Code, tests and screen recordings: <a href="https://github.com/marchikx/n8n-workflow-pack">github.com/marchikx/n8n-workflow-pack</a>.</p>
+    <p>Latest run, 12 December 2026: 52 of 52 checks pass: the 48 scenarios above plus 4 checks on the whole pack (<a href="https://github.com/marchikx/n8n-workflow-pack/blob/main/evidence/run-2026-12-12T01-37-28-523Z.json">evidence file</a>). Newest fix: <a href="https://github.com/marchikx/n8n-workflow-pack/blob/main/docs/failure-notes/order-edited-after-invoice.md">a Shopify order edited after its Xero invoice</a>. Code, tests and screen recordings: <a href="https://github.com/marchikx/n8n-workflow-pack">github.com/marchikx/n8n-workflow-pack</a>.</p>
   </section>
 
   <section aria-labelledby="live-h">
@@ -111,7 +111,7 @@
   </section>
 
   <footer>
-    <p>Andrii, <a href="mailto:andrii@solurasystems.com?subject=n8n%20workflow">andrii@solurasystems.com</a></p>
+    <p>Andrii, <a href="mailto:andrii@solurasystems.com?body=What%20goes%20wrong%3A%0A%0AHow%20often%3A%0A%0AWhich%20apps%3A%0A%0A&subject=n8n%20workflow">andrii@solurasystems.com</a></p>
     <p><a href="https://community.n8n.io/u/marchik">Marchik on the n8n forum</a></p>
   </footer>
 </main>
