@@ -41,7 +41,7 @@
       <div>
         <p>One failing workflow. Within 48 hours you get a document: the cause, a test that shows it, a fix plan and a fixed price for the fix.</p>
         <p><strong>You pay after you have read it.</strong> If it does not find the cause, you pay nothing.</p>
-        <p>Send the workflow JSON (credentials stripped) and one sentence on what goes wrong.</p>
+        <p>Write one sentence on what goes wrong. For the diagnosis itself I then need the workflow file: in n8n, Download, which leaves out your credential secrets.</p>
       </div>
     </div>
     <p><a translate="no" class="mail" href="mailto:andrii@solurasystems.com?subject=n8n%20diagnosis">andrii@solurasystems.com</a></p>
@@ -65,7 +65,7 @@
           <li><a href="https://github.com/marchikx/stripe-payments-ledger/blob/main/docs/failure-notes/partial-refund-marked-full.md">A partial Stripe refund recorded as a full one</a></li>
         </ul></dd>
       <dt>How do you handle API keys and client data?</dt>
-      <dd>A diagnosis needs only the workflow JSON with credentials stripped. For a paid fix, you create the API key in your own account with only the scopes the workflow needs, and you revoke it when the work is done. In the HubSpot run below, the key could only read and write contacts. The logs keep method, path and status, never headers, and the Stripe library checks every webhook signature before it records anything.</dd>
+      <dd>A diagnosis needs only the workflow file; n8n's Download leaves out credential secrets. For a paid fix, you create the API key in your own account with only the scopes the workflow needs, and you revoke it when the work is done. In the HubSpot run below, the key could only read and write contacts. The logs keep method, path and status, never headers, and the Stripe library checks every webhook signature before it records anything.</dd>
       <dt>Has it run against real services?</dt>
       <dd>Yes, not a stand-in: a free HubSpot account and Stripe in test mode, with logs. <a href="#live-h">See the runs</a>.</dd>
     </dl>
