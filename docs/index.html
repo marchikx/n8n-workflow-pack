@@ -67,7 +67,7 @@
       <dt>How do you handle API keys and client data?</dt>
       <dd>A diagnosis needs only the workflow file; n8n's Download leaves out credential secrets. For a paid fix, you create the API key in your own account with only the scopes the workflow needs, and you revoke it when the work is done. In the HubSpot run below, the key could only read and write contacts. The logs keep method, path and status, never headers, and the Stripe library checks every webhook signature before it records anything.</dd>
       <dt>Has it run against real services?</dt>
-      <dd>Yes, not a stand-in: a free HubSpot account and Stripe in test mode, with logs. <a href="#live-h">See the runs</a>.</dd>
+      <dd>Yes, for the two libraries the workflows call: a free HubSpot account and Stripe in test mode, with logs. The four workflows themselves ran against a local stand-in. <a href="#live-h">See the runs</a>.</dd>
     </dl>
   </section>
 
