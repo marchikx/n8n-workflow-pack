@@ -1,0 +1,83 @@
+{
+  "step": "3-xero",
+  "at": "2026-12-19T22:04:20.318Z",
+  "connection": {
+    "tenantId": "00000000-0000-0000-0000-000000000000",
+    "tenantName": "Demo Company (AU)",
+    "tenantType": "ORGANISATION",
+    "createdDateUtc": "2026-12-19T21:54:15.1921650"
+  },
+  "status": {
+    "connections": 200,
+    "organisation": 200,
+    "accounts": 200,
+    "taxRates": 200,
+    "invoicesPage1": 200,
+    "contactsPage1": 200,
+    "creditNotesPage1": 200
+  },
+  "organisation": {
+    "Name": "Demo Company (AU)",
+    "BaseCurrency": "AUD",
+    "CountryCode": "AU",
+    "Class": "DEMO",
+    "IsDemoCompany": true,
+    "SalesTaxBasis": "ACCRUALS"
+  },
+  "revenueAccounts": [
+    {
+      "Code": "200",
+      "Name": "Sales",
+      "Type": "REVENUE",
+      "TaxType": "OUTPUT"
+    },
+    {
+      "Code": "260",
+      "Name": "Other Revenue",
+      "Type": "OTHERINCOME",
+      "TaxType": "OUTPUT"
+    },
+    {
+      "Code": "270",
+      "Name": "Interest Income",
+      "Type": "OTHERINCOME",
+      "TaxType": "OUTPUT"
+    }
+  ],
+  "settings": {
+    "xeroTenantId": "00000000-0000-0000-0000-000000000000",
+    "salesAccountCode": "200",
+    "shippingAccountCode": "200",
+    "taxType": "OUTPUT",
+    "taxRate": 10
+  },
+  "currencyMatchesShop": true,
+  "shopCurrency": "AUD",
+  "counts": {
+    "invoices": 92,
+    "contacts": 83,
+    "creditNotes": 8
+  },
+  "limitsAfter": {
+    "x-appminlimit-remaining": "9993",
+    "x-minlimit-remaining": "59",
+    "x-daylimit-remaining": "974"
+  },
+  "scopes": {
+    "askedByN8n": [
+      "offline_access",
+      "accounting.invoices",
+      "accounting.payments",
+      "accounting.banktransactions",
+      "accounting.manualjournals",
+      "accounting.attachments",
+      "accounting.settings",
+      "accounting.contacts"
+    ],
+    "statusByScope": {
+      "accounting.settings": 200,
+      "accounting.invoices": 200,
+      "accounting.contacts": 200
+    }
+  }
+}
