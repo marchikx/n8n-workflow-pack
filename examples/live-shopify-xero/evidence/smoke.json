@@ -1,0 +1,942 @@
+[
+  {
+    "step": "publish-failed",
+    "at": "2026-12-19T20:55:27.016Z",
+    "error": "n8n API POST /workflows/4zctROplcXIcBold/activate -> 400 {\"message\":\"Forbidden - perhaps check your credentials?\"}"
+  },
+  {
+    "step": "probe-reader",
+    "at": "2026-12-19T20:56:57.378Z",
+    "app": "reader",
+    "restList": {
+      "status": 200,
+      "servedVersion": "2026-01",
+      "body": "{\"webhooks\":[]}"
+    },
+    "restCreate": {
+      "status": 403,
+      "servedVersion": "2026-01",
+      "body": "{\"errors\":\"You do not have permission to create or update webhooks with orders\\/create topic. This topic contains protected customer data. See https:\\/\\/shopify.dev\\/docs\\/apps\\/launch\\/protected-customer-data for more details.\"}"
+    },
+    "graphqlCreate": {
+      "status": 200,
+      "errors": null,
+      "data": {
+        "webhookSubscriptionCreate": {
+          "webhookSubscription": null,
+          "userErrors": [
+            {
+              "field": [
+                "webhookSubscription"
+              ],
+              "message": "This app is not approved to subscribe to webhook topics containing protected customer data. See https://shopify.dev/docs/apps/launch/protected-customer-data for more details."
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "step": "probe-driver",
+    "at": "2026-12-19T20:57:13.086Z",
+    "app": "driver",
+    "restList": {
+      "status": 200,
+      "servedVersion": "2026-01",
+      "body": "{\"webhooks\":[]}"
+    },
+    "restCreate": {
+      "status": 403,
+      "servedVersion": "2026-01",
+      "body": "{\"errors\":\"You do not have permission to create or update webhooks with orders\\/create topic. This topic contains protected customer data. See https:\\/\\/shopify.dev\\/docs\\/apps\\/launch\\/protected-customer-data for more details.\"}"
+    },
+    "graphqlCreate": {
+      "status": 200,
+      "errors": null,
+      "data": {
+        "webhookSubscriptionCreate": {
+          "webhookSubscription": null,
+          "userErrors": [
+            {
+              "field": [
+                "webhookSubscription"
+              ],
+              "message": "This app is not approved to subscribe to webhook topics containing protected customer data. See https://shopify.dev/docs/apps/launch/protected-customer-data for more details."
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "step": "probe-reader",
+    "at": "2026-12-19T21:08:42.324Z",
+    "app": "reader",
+    "restList": {
+      "status": 200,
+      "servedVersion": "2026-01",
+      "body": "{\"webhooks\":[]}"
+    },
+    "restCreate": {
+      "status": 201,
+      "servedVersion": "2026-01",
+      "body": "{\"webhook\":{\"id\":2654282940754,\"address\":\"https:\\/\\/tunnel.example.com\\/webhook\\/254db987-8cfe-448d-bf49-29dc9b0a2603\\/webhook\",\"topic\":\"orders\\/create\",\"created_at\":\"2026-12-19T22:08:41+01:00\",\"updated_at\":\"2026-12-19T22:08:41+01:00\",\"format\":\"json\",\"fields\":[],\"metafield_namespaces\":[],\"api_version\":\"2026-10\",\"private_metafield_namespaces\":[],\"metafield_identifiers\":[]}}"
+    },
+    "restDelete": 200,
+    "graphqlCreate": {
+      "status": 200,
+      "errors": null,
+      "data": {
+        "webhookSubscriptionCreate": {
+          "webhookSubscription": {
+            "id": "gid://shopify/WebhookSubscription/2654282973522",
+            "apiVersion": {
+              "handle": "2026-10"
+            }
+          },
+          "userErrors": []
+        }
+      }
+    },
+    "graphqlDelete": {
+      "webhookSubscriptionDelete": {
+        "deletedWebhookSubscriptionId": "gid://shopify/WebhookSubscription/2654282973522"
+      }
+    }
+  },
+  {
+    "step": "setup",
+    "at": "2026-12-19T21:09:16.648Z",
+    "token": {
+      "expires_in": 0,
+      "scope": "redacted"
+    },
+    "published": true,
+    "proxyPaths": 3,
+    "subscriptions": [
+      {
+        "topic": "ORDERS_CREATE",
+        "apiVersion": "2026-10",
+        "uri": "https://tunnel.example.com/webhook/254db987-8cfe-448d-bf49-29dc9b0a2603/webhook",
+        "format": "JSON"
+      },
+      {
+        "topic": "ORDERS_UPDATED",
+        "apiVersion": "2026-10",
+        "uri": "https://tunnel.example.com/webhook/008f9a70-a7a0-49a4-a1ea-69569405edbf/webhook",
+        "format": "JSON"
+      },
+      {
+        "topic": "REFUNDS_CREATE",
+        "apiVersion": "2026-10",
+        "uri": "https://tunnel.example.com/webhook/8ee445b3-5e90-4dd5-874f-8462df91eeb4/webhook",
+        "format": "JSON"
+      }
+    ],
+    "rest202407": {
+      "status": 200,
+      "servedVersion": "2026-01",
+      "webhooks": 3
+    }
+  },
+  {
+    "step": "order-1",
+    "at": "2026-12-19T21:10:02.226Z",
+    "customerCreate": "ok",
+    "tax": {
+      "amount": "1.82",
+      "currencyCode": "AUD"
+    },
+    "orderHasCustomer": true,
+    "delivery": {
+      "topic": "orders/create",
+      "apiVersion": "2026-10",
+      "upstreamStatus": 200,
+      "latencyMs": 36,
+      "body": {
+        "id": 8794917830994,
+        "admin_graphql_api_id": "gid://shopify/Order/8794917830994",
+        "app_id": 462086963201,
+        "browser_ip": "redacted",
+        "buyer_accepts_marketing": false,
+        "cancel_reason": null,
+        "cancelled_at": null,
+        "cart_token": null,
+        "checkout_token": "redacted",
+        "client_details": {
+          "accept_language": "redacted",
+          "browser_height": null,
+          "browser_ip": "redacted",
+          "browser_width": null,
+          "session_hash": null,
+          "user_agent": "redacted"
+        },
+        "closed_at": null,
+        "company": null,
+        "confirmation_number": "5PTIVNF6W",
+        "confirmed": true,
+        "created_at": "2026-12-19T22:09:50+01:00",
+        "currency": "AUD",
+        "current_shipping_price_set": {
+          "shop_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          }
+        },
+        "current_subtotal_price": "20.00",
+        "current_subtotal_price_set": {
+          "shop_money": {
+            "amount": "20.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "20.00",
+            "currency_code": "AUD"
+          }
+        },
+        "current_total_additional_fees_set": null,
+        "current_total_discounts": "0.00",
+        "current_total_discounts_set": {
+          "shop_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          }
+        },
+        "current_total_duties_set": null,
+        "current_total_price": "20.00",
+        "current_total_price_set": {
+          "shop_money": {
+            "amount": "20.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "20.00",
+            "currency_code": "AUD"
+          }
+        },
+        "current_total_tax": "1.82",
+        "current_total_tax_set": {
+          "shop_money": {
+            "amount": "1.82",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "1.82",
+            "currency_code": "AUD"
+          }
+        },
+        "customer_locale": "en",
+        "device_id": null,
+        "discount_codes": [],
+        "duties_included": false,
+        "estimated_taxes": false,
+        "financial_status": "paid",
+        "fulfillment_status": null,
+        "landing_site": null,
+        "landing_site_ref": null,
+        "location_id": null,
+        "merchant_business_entity_id": "45557350738",
+        "merchant_of_record_app_id": null,
+        "name": "#1001",
+        "note": null,
+        "note_attributes": [],
+        "number": 1,
+        "order_number": 1001,
+        "original_total_additional_fees_set": null,
+        "original_total_duties_set": null,
+        "payment_gateway_names": [
+          "manual"
+        ],
+        "po_number": null,
+        "presentment_currency": "AUD",
+        "processed_at": "2026-12-19T22:09:50+01:00",
+        "reference": null,
+        "referring_site": null,
+        "source_identifier": null,
+        "source_name": "462086963201",
+        "source_url": null,
+        "subtotal_price": "20.00",
+        "subtotal_price_set": {
+          "shop_money": {
+            "amount": "20.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "20.00",
+            "currency_code": "AUD"
+          }
+        },
+        "tags": "wf03-smoke",
+        "tax_exempt": false,
+        "tax_lines": [
+          {
+            "price": "1.82",
+            "rate": 0.1,
+            "title": "GST",
+            "price_set": {
+              "shop_money": {
+                "amount": "1.82",
+                "currency_code": "AUD"
+              },
+              "presentment_money": {
+                "amount": "1.82",
+                "currency_code": "AUD"
+              }
+            },
+            "channel_liable": false
+          }
+        ],
+        "taxes_included": true,
+        "test": false,
+        "token": "redacted",
+        "total_cash_rounding_payment_adjustment_set": {
+          "shop_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          }
+        },
+        "total_cash_rounding_refund_adjustment_set": {
+          "shop_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          }
+        },
+        "total_discounts": "0.00",
+        "total_discounts_set": {
+          "shop_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          }
+        },
+        "total_line_items_price": "20.00",
+        "total_line_items_price_set": {
+          "shop_money": {
+            "amount": "20.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "20.00",
+            "currency_code": "AUD"
+          }
+        },
+        "total_outstanding": "0.00",
+        "total_price": "20.00",
+        "total_price_set": {
+          "shop_money": {
+            "amount": "20.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "20.00",
+            "currency_code": "AUD"
+          }
+        },
+        "total_shipping_price_set": {
+          "shop_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          }
+        },
+        "total_tax": "1.82",
+        "total_tax_set": {
+          "shop_money": {
+            "amount": "1.82",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "1.82",
+            "currency_code": "AUD"
+          }
+        },
+        "total_tip_received": "0.00",
+        "total_weight": 0,
+        "updated_at": "2026-12-19T22:09:52+01:00",
+        "user_id": null,
+        "billing_address": {
+          "province": "Example Province",
+          "country": "Australia",
+          "country_code": "AU",
+          "province_code": "NSW"
+        },
+        "customer": {
+          "id": 12020510556498,
+          "created_at": "2026-12-19T22:09:49+01:00",
+          "updated_at": "2026-12-19T22:09:51+01:00",
+          "state": "disabled",
+          "note": null,
+          "verified_email": true,
+          "multipass_identifier": null,
+          "tax_exempt": false,
+          "currency": "AUD",
+          "tax_exemptions": [],
+          "admin_graphql_api_id": "gid://shopify/Customer/12020510556498",
+          "default_address": {
+            "id": 13592104534354,
+            "customer_id": 12020510556498,
+            "company": null,
+            "province": "Example Province",
+            "country": "Australia",
+            "province_code": "NSW",
+            "country_code": "AU",
+            "country_name": "Australia",
+            "default": true,
+            "admin_graphql_api_id": "gid://shopify/MailingAddress/13592104534354?model_name=CustomerAddress"
+          }
+        },
+        "discount_applications": [],
+        "fulfillments": [],
+        "line_items": [
+          {
+            "id": 20303665201490,
+            "admin_graphql_api_id": "gid://shopify/LineItem/20303665201490",
+            "attributed_staffs": [],
+            "current_quantity": 1,
+            "fulfillable_quantity": 1,
+            "fulfillment_service": "manual",
+            "fulfillment_status": null,
+            "gift_card": false,
+            "grams": 0,
+            "name": "Smoke test item",
+            "price": "20.00",
+            "price_set": {
+              "shop_money": {
+                "amount": "20.00",
+                "currency_code": "AUD"
+              },
+              "presentment_money": {
+                "amount": "20.00",
+                "currency_code": "AUD"
+              }
+            },
+            "product_exists": false,
+            "product_id": null,
+            "properties": [],
+            "quantity": 1,
+            "requires_shipping": false,
+            "sales_line_item_group_id": null,
+            "selling_plan_id": null,
+            "sku": null,
+            "taxable": true,
+            "title": "Smoke test item",
+            "total_discount": "0.00",
+            "total_discount_set": {
+              "shop_money": {
+                "amount": "0.00",
+                "currency_code": "AUD"
+              },
+              "presentment_money": {
+                "amount": "0.00",
+                "currency_code": "AUD"
+              }
+            },
+            "variant_id": null,
+            "variant_inventory_management": null,
+            "variant_title": null,
+            "vendor": "",
+            "tax_lines": [
+              {
+                "channel_liable": false,
+                "price": "1.82",
+                "price_set": {
+                  "shop_money": {
+                    "amount": "1.82",
+                    "currency_code": "AUD"
+                  },
+                  "presentment_money": {
+                    "amount": "1.82",
+                    "currency_code": "AUD"
+                  }
+                },
+                "rate": 0.1,
+                "title": "GST"
+              }
+            ],
+            "duties": [],
+            "discount_allocations": []
+          }
+        ],
+        "payment_terms": null,
+        "refunds": [],
+        "shipping_address": {
+          "province": "Example Province",
+          "country": "Australia",
+          "country_code": "AU",
+          "province_code": "NSW"
+        },
+        "shipping_lines": [],
+        "returns": [],
+        "line_item_groups": []
+      }
+    },
+    "execution": {
+      "id": "3",
+      "status": "success",
+      "mode": "webhook"
+    }
+  },
+  {
+    "step": "order-2",
+    "at": "2026-12-19T21:13:12.214Z",
+    "customerCreate": "ok",
+    "tax": {
+      "amount": "1.82",
+      "currencyCode": "AUD"
+    },
+    "orderHasCustomer": true,
+    "delivery": {
+      "topic": "orders/create",
+      "apiVersion": "2026-10",
+      "upstreamStatus": 200,
+      "latencyMs": 48,
+      "body": {
+        "id": 8794926285138,
+        "admin_graphql_api_id": "gid://shopify/Order/8794926285138",
+        "app_id": 462086963201,
+        "browser_ip": "redacted",
+        "buyer_accepts_marketing": false,
+        "cancel_reason": null,
+        "cancelled_at": null,
+        "cart_token": null,
+        "checkout_token": "redacted",
+        "client_details": {
+          "accept_language": "redacted",
+          "browser_height": null,
+          "browser_ip": "redacted",
+          "browser_width": null,
+          "session_hash": null,
+          "user_agent": "redacted"
+        },
+        "closed_at": null,
+        "company": null,
+        "confirmation_number": "DT20M5HRP",
+        "confirmed": true,
+        "contact_email": "smoke-2-1797714779409@example.com",
+        "created_at": "2026-12-19T22:13:00+01:00",
+        "currency": "AUD",
+        "current_shipping_price_set": {
+          "shop_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          }
+        },
+        "current_subtotal_price": "20.00",
+        "current_subtotal_price_set": {
+          "shop_money": {
+            "amount": "20.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "20.00",
+            "currency_code": "AUD"
+          }
+        },
+        "current_total_additional_fees_set": null,
+        "current_total_discounts": "0.00",
+        "current_total_discounts_set": {
+          "shop_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          }
+        },
+        "current_total_duties_set": null,
+        "current_total_price": "20.00",
+        "current_total_price_set": {
+          "shop_money": {
+            "amount": "20.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "20.00",
+            "currency_code": "AUD"
+          }
+        },
+        "current_total_tax": "1.82",
+        "current_total_tax_set": {
+          "shop_money": {
+            "amount": "1.82",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "1.82",
+            "currency_code": "AUD"
+          }
+        },
+        "customer_locale": "en",
+        "device_id": null,
+        "discount_codes": [],
+        "duties_included": false,
+        "email": "smoke-2-1797714779409@example.com",
+        "estimated_taxes": false,
+        "financial_status": "paid",
+        "fulfillment_status": null,
+        "landing_site": null,
+        "landing_site_ref": null,
+        "location_id": null,
+        "merchant_business_entity_id": "45557350738",
+        "merchant_of_record_app_id": null,
+        "name": "#1002",
+        "note": null,
+        "note_attributes": [],
+        "number": 2,
+        "order_number": 1002,
+        "order_status_url": "redacted",
+        "original_total_additional_fees_set": null,
+        "original_total_duties_set": null,
+        "payment_gateway_names": [
+          "manual"
+        ],
+        "phone": null,
+        "po_number": null,
+        "presentment_currency": "AUD",
+        "processed_at": "2026-12-19T22:13:00+01:00",
+        "reference": null,
+        "referring_site": null,
+        "source_identifier": null,
+        "source_name": "462086963201",
+        "source_url": null,
+        "subtotal_price": "20.00",
+        "subtotal_price_set": {
+          "shop_money": {
+            "amount": "20.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "20.00",
+            "currency_code": "AUD"
+          }
+        },
+        "tags": "wf03-smoke",
+        "tax_exempt": false,
+        "tax_lines": [
+          {
+            "price": "1.82",
+            "rate": 0.1,
+            "title": "GST",
+            "price_set": {
+              "shop_money": {
+                "amount": "1.82",
+                "currency_code": "AUD"
+              },
+              "presentment_money": {
+                "amount": "1.82",
+                "currency_code": "AUD"
+              }
+            },
+            "channel_liable": false
+          }
+        ],
+        "taxes_included": true,
+        "test": false,
+        "token": "redacted",
+        "total_cash_rounding_payment_adjustment_set": {
+          "shop_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          }
+        },
+        "total_cash_rounding_refund_adjustment_set": {
+          "shop_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          }
+        },
+        "total_discounts": "0.00",
+        "total_discounts_set": {
+          "shop_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          }
+        },
+        "total_line_items_price": "20.00",
+        "total_line_items_price_set": {
+          "shop_money": {
+            "amount": "20.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "20.00",
+            "currency_code": "AUD"
+          }
+        },
+        "total_outstanding": "0.00",
+        "total_price": "20.00",
+        "total_price_set": {
+          "shop_money": {
+            "amount": "20.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "20.00",
+            "currency_code": "AUD"
+          }
+        },
+        "total_shipping_price_set": {
+          "shop_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "0.00",
+            "currency_code": "AUD"
+          }
+        },
+        "total_tax": "1.82",
+        "total_tax_set": {
+          "shop_money": {
+            "amount": "1.82",
+            "currency_code": "AUD"
+          },
+          "presentment_money": {
+            "amount": "1.82",
+            "currency_code": "AUD"
+          }
+        },
+        "total_tip_received": "0.00",
+        "total_weight": 0,
+        "updated_at": "2026-12-19T22:13:02+01:00",
+        "user_id": null,
+        "billing_address": {
+          "first_name": "Robin",
+          "address1": "1 Example Street",
+          "phone": "+15550100000",
+          "city": "Exampleville",
+          "zip": "00000",
+          "province": "Example Province",
+          "country": "Australia",
+          "last_name": "Placeholder",
+          "address2": null,
+          "company": null,
+          "latitude": 0,
+          "longitude": 0,
+          "name": "Alex Placeholder",
+          "country_code": "AU",
+          "province_code": "NSW"
+        },
+        "customer": {
+          "id": 12020520714578,
+          "created_at": "2026-12-19T22:12:59+01:00",
+          "updated_at": "2026-12-19T22:13:01+01:00",
+          "first_name": "Robin",
+          "last_name": "Placeholder",
+          "state": "disabled",
+          "note": null,
+          "verified_email": true,
+          "multipass_identifier": null,
+          "tax_exempt": false,
+          "email": "smoke-2-1797714779409@example.com",
+          "phone": null,
+          "currency": "AUD",
+          "tax_exemptions": [],
+          "admin_graphql_api_id": "gid://shopify/Customer/12020520714578",
+          "default_address": {
+            "id": 13592114495826,
+            "customer_id": 12020520714578,
+            "first_name": "Robin",
+            "last_name": "Placeholder",
+            "company": null,
+            "address1": "1 Example Street",
+            "address2": null,
+            "city": "Exampleville",
+            "province": "Example Province",
+            "country": "Australia",
+            "zip": "00000",
+            "phone": "+15550100000",
+            "name": "Alex Placeholder",
+            "province_code": "NSW",
+            "country_code": "AU",
+            "country_name": "Australia",
+            "default": true,
+            "admin_graphql_api_id": "gid://shopify/MailingAddress/13592114495826?model_name=CustomerAddress"
+          }
+        },
+        "discount_applications": [],
+        "fulfillments": [],
+        "line_items": [
+          {
+            "id": 20303681749330,
+            "admin_graphql_api_id": "gid://shopify/LineItem/20303681749330",
+            "attributed_staffs": [],
+            "current_quantity": 1,
+            "fulfillable_quantity": 1,
+            "fulfillment_service": "manual",
+            "fulfillment_status": null,
+            "gift_card": false,
+            "grams": 0,
+            "name": "Smoke test item",
+            "price": "20.00",
+            "price_set": {
+              "shop_money": {
+                "amount": "20.00",
+                "currency_code": "AUD"
+              },
+              "presentment_money": {
+                "amount": "20.00",
+                "currency_code": "AUD"
+              }
+            },
+            "product_exists": false,
+            "product_id": null,
+            "properties": [],
+            "quantity": 1,
+            "requires_shipping": false,
+            "sales_line_item_group_id": null,
+            "selling_plan_id": null,
+            "sku": null,
+            "taxable": true,
+            "title": "Smoke test item",
+            "total_discount": "0.00",
+            "total_discount_set": {
+              "shop_money": {
+                "amount": "0.00",
+                "currency_code": "AUD"
+              },
+              "presentment_money": {
+                "amount": "0.00",
+                "currency_code": "AUD"
+              }
+            },
+            "variant_id": null,
+            "variant_inventory_management": null,
+            "variant_title": null,
+            "vendor": "",
+            "tax_lines": [
+              {
+                "channel_liable": false,
+                "price": "1.82",
+                "price_set": {
+                  "shop_money": {
+                    "amount": "1.82",
+                    "currency_code": "AUD"
+                  },
+                  "presentment_money": {
+                    "amount": "1.82",
+                    "currency_code": "AUD"
+                  }
+                },
+                "rate": 0.1,
+                "title": "GST"
+              }
+            ],
+            "duties": [],
+            "discount_allocations": []
+          }
+        ],
+        "payment_terms": null,
+        "refunds": [],
+        "shipping_address": {
+          "first_name": "Robin",
+          "address1": "1 Example Street",
+          "phone": "+15550100000",
+          "city": "Exampleville",
+          "zip": "00000",
+          "province": "Example Province",
+          "country": "Australia",
+          "last_name": "Placeholder",
+          "address2": null,
+          "company": null,
+          "latitude": 0,
+          "longitude": 0,
+          "name": "Alex Placeholder",
+          "country_code": "AU",
+          "province_code": "NSW"
+        },
+        "shipping_lines": [],
+        "returns": [],
+        "line_item_groups": []
+      }
+    },
+    "execution": {
+      "id": "6",
+      "status": "success",
+      "mode": "webhook"
+    }
+  },
+  {
+    "step": "compare",
+    "at": "2026-12-19T21:13:16.590Z",
+    "lackingWithoutLevel2": [
+      ".billing_address.address1",
+      ".billing_address.city",
+      ".billing_address.first_name",
+      ".billing_address.last_name",
+      ".billing_address.latitude",
+      ".billing_address.longitude",
+      ".billing_address.name",
+      ".billing_address.phone",
+      ".billing_address.zip",
+      ".contact_email",
+      ".customer.default_address.address1",
+      ".customer.default_address.city",
+      ".customer.default_address.first_name",
+      ".customer.default_address.last_name",
+      ".customer.default_address.name",
+      ".customer.default_address.phone",
+      ".customer.default_address.zip",
+      ".customer.email",
+      ".customer.first_name",
+      ".customer.last_name",
+      ".email",
+      ".order_status_url",
+      ".shipping_address.address1",
+      ".shipping_address.city",
+      ".shipping_address.first_name",
+      ".shipping_address.last_name",
+      ".shipping_address.latitude",
+      ".shipping_address.longitude",
+      ".shipping_address.name",
+      ".shipping_address.phone",
+      ".shipping_address.zip"
+    ],
+    "onlyInLevel1": []
+  },
+  {
+    "step": "teardown",
+    "at": "2026-12-19T21:14:24.116Z",
+    "subscriptionsLeft": 0,
+    "left": []
+  }
+]

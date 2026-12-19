@@ -14,8 +14,10 @@ export function loadState() {
 }
 
 /** Merges `patch` into state.json (written to a temp file first, then renamed). Returns the new state. */
+/** patch: fields to merge, or a function (current state) => whole new state for nested changes. */
 export function updateState(patch) {
-  const next = { ...loadState(), ...patch, updatedAt: new Date().toISOString() };
+  const cur = loadState();
+  const next = { ...(typeof patch === "function" ? patch(cur) : { ...cur, ...patch }), updatedAt: new Date().toISOString() };
   const tmp = `${STATE_FILE}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(next, null, 2));
   fs.renameSync(tmp, STATE_FILE);

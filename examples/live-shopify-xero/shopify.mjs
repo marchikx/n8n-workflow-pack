@@ -5,7 +5,7 @@
 // (the one exception, the reader token issued at T0, is saved by DPAPI for the L14 check).
 //   node shopify.mjs token reader|driver     prints only expires_in and scope
 import { pathToFileURL } from "node:url";
-import { loadState, readSecret } from "./state.mjs";
+import { loadState, readSecret, hasSecret } from "./state.mjs";
 
 export const API_VERSION = "2026-10";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -18,9 +18,10 @@ export function shopDomain() {
 
 /** Client credentials grant (same-organisation stores only). Returns { access_token, scope, expires_in }. */
 export async function clientCredentialsToken(app) {
-  const conf = loadState().apps?.[app];
-  if (!conf?.clientId) throw new Error(`state.json has no apps.${app}.clientId yet`);
-  const body = new URLSearchParams({ grant_type: "client_credentials", client_id: conf.clientId, client_secret: readSecret(`${app}-secret`) });
+  // The client id sits on the same Dev Dashboard page as the secret, so the owner enters it with secret-in.ps1 too.
+  const clientId = loadState().apps?.[app]?.clientId ?? (hasSecret(`${app}-client-id`) ? readSecret(`${app}-client-id`) : null);
+  if (!clientId) throw new Error(`no client id for ${app}: run secret-in.ps1 -Name ${app}-client-id`);
+  const body = new URLSearchParams({ grant_type: "client_credentials", client_id: clientId, client_secret: readSecret(`${app}-secret`) });
   const r = await fetch(`https://${shopDomain()}/admin/oauth/access_token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, body });
   const text = await r.text();
   if (!r.ok) throw Object.assign(new Error(`token for ${app} -> ${r.status} ${text.slice(0, 300)}`), { status: r.status, body: text });
