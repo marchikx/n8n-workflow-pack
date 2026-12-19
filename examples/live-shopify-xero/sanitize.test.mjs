@@ -61,12 +61,44 @@ test("the same email maps to the same invented address, any letter case", () => 
 });
 
 test("hosts, tenant id and the owner's email become placeholders inside longer strings", () => {
-  const clean = sanitize(body(), ctx);
-  assert.equal(clean.landing_site, `https://${PLACEHOLDER.shopDomain}/`);
+  const clean = sanitize({ ...body(), tags: "wf03-L1, alerts to owner.real@mail.test", shop_url: "https://acme-live-7.myshopify.com/admin" }, ctx);
+  assert.equal(clean.shop_url, `https://${PLACEHOLDER.shopDomain}/admin`);
   assert.equal(clean.source_url, `https://${PLACEHOLDER.tunnelHost}/webhook/x`);
   assert.equal(clean.xero.tenant, PLACEHOLDER.tenantId);
-  assert.ok(clean.note.startsWith("wf03-L1 created by driver"));
-  assert.ok(clean.note.endsWith(PLACEHOLDER.email));
+  assert.equal(clean.tags, `wf03-L1, alerts to ${PLACEHOLDER.email}`);
+});
+
+test("free text a person typed is redacted, keys kept", () => {
+  const clean = sanitize({ ...body(), note_attributes: [{ name: "gift message", value: "For Pat, Calle Real 12" }], referring_site: "https://mail.test/inbox" }, ctx);
+  for (const k of ["note", "landing_site", "referring_site"]) assert.equal(clean[k], "redacted", k);
+  assert.deepEqual(clean.note_attributes, [{ name: "redacted", value: "redacted" }]);
+});
+
+test("Xero contacts and invoices: any letter case, people replaced, references and lines kept", () => {
+  const original = {
+    Contacts: [{ ContactID: "c-1", Name: "Leeward Trading SL", FirstName: "Patricia", LastName: "Leeward", EmailAddress: "Pat.Lee@mail.test",
+      Addresses: [{ AddressType: "POBOX", AddressLine1: "Calle Real 12", AddressLine2: "3B", City: "Valencia", Region: "Valencia", PostalCode: "46001", Country: "Spain", AttentionTo: "Pat" }],
+      Phones: [{ PhoneType: "MOBILE", PhoneNumber: "600111222", PhoneAreaCode: "34", PhoneCountryCode: "34" }],
+      ContactPersons: [{ FirstName: "Robin", LastName: "Leeward", EmailAddress: "robin@mail.test" }], TaxNumber: "B12345678", Website: "https://leeward.test" }],
+    Invoices: [{ Reference: "#1001", Contact: { ContactID: "c-1", Name: "Patricia Leeward" }, LineItems: [{ Description: "Ceramic Mug - Blue", AccountCode: "200" }] }],
+  };
+  const clean = sanitize(original, ctx);
+  const r = check(original, clean, ctx);
+  assert.equal(r.leaked, 0);
+  assert.equal(r.ok, true);
+  const text = JSON.stringify(clean);
+  for (const v of ["Leeward", "Patricia", "Calle Real", "Valencia", "46001", "600111222", "mail.test", "B12345678", "leeward.test"]) assert.ok(!text.includes(v), `"${v}" survived`);
+  assert.equal(clean.Invoices[0].Reference, "#1001");
+  assert.equal(clean.Invoices[0].LineItems[0].Description, "Ceramic Mug - Blue");
+  assert.equal(clean.Contacts[0].Addresses[0].Country, "Spain");
+});
+
+test("check() has its own rules: it catches fields sanitize() does not know", () => {
+  const original = { recipient: { full_name: "Patricia Leeward", Street: "Calle Real 12" }, id: 7 };
+  const clean = sanitize(original, ctx);
+  const r = check(original, clean, ctx);
+  assert.equal(r.leaked, 2);
+  assert.equal(r.ok, false);
 });
 
 test("addresses inside arrays are people too", () => {
