@@ -24,3 +24,22 @@ jobs:
         with:
           name: evidence
           path: evidence/run-*.json
+  candidate-workflow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - run: npm install -g n8n@2.34.4
+      - name: Workflow 05 matches build/build_05.mjs
+        run: |
+          node build/build_05.mjs
+          git diff --ignore-cr-at-eol --exit-code -- workflows
+      - name: Ten checks against the local stand-in
+        run: node test/run_05.mjs
+      - name: Without the quote check, the invented skill must be caught
+        run: WF_MUTANT=no-quote-check node test/run_05.mjs
+      - name: Without the person search, the overwritten phone must be caught
+        run: WF_MUTANT=no-person-search node test/run_05.mjs

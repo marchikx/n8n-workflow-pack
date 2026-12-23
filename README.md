@@ -1,4 +1,4 @@
-# 4 n8n workflows, tested end to end
+# 5 n8n workflows, tested end to end
 
 [![test](https://github.com/marchikx/n8n-workflow-pack/actions/workflows/test.yml/badge.svg)](https://github.com/marchikx/n8n-workflow-pack/actions/workflows/test.yml)
 
@@ -10,6 +10,7 @@
 | [`02_form_lead_to_hubspot_no_duplicates.json`](workflows/02_form_lead_to_hubspot_no_duplicates.json) | Website form → HubSpot contact, matched by email **or** phone so the same person is never created twice; empty fields filled, existing values kept; the message added as a note | [video](video/02_form_lead_to_hubspot_no_duplicates.mp4) |
 | [`03_shopify_order_to_xero_invoice.json`](workflows/03_shopify_order_to_xero_invoice.json) | New Shopify order → Xero invoice, exactly once per order; products, discounts, shipping and tax copied over and the total checked against Shopify before and after; an order edited later with a new total raises an alert instead of a silent mismatch; a repeat customer is matched to their Xero contact by email (a verified email, or the same name); each Shopify refund becomes one Xero credit note | [video](video/03_shopify_order_to_xero_invoice.mp4) |
 | [`04_webhook_twice_one_action.json`](workflows/04_webhook_twice_one_action.json) | Any webhook → one action per event, even when the sender delivers it two or three times: answers the sender at once, takes the event id (or a fingerprint of the body), checks it against n8n's own dedup history, and sends the action with an `Idempotency-Key`; a failed action becomes an alert carrying the full payload | — |
+| [`05_job_application_to_ats_ai_extraction.json`](workflows/05_job_application_to_ats_ai_extraction.json) | For recruiting teams: job application form → AI pulls title, company, years, skills and languages out of the CV → candidate in Zoho Recruit, matched by email so the same person is never created twice. A fact is saved only if its exact words are in the CV; the AI never scores or rejects anyone | — |
 
 **Discussed on the n8n community forum** (author: [Marchik](https://community.n8n.io/u/marchik)):
 - [Shopify order → Xero invoice: no duplicates in my tests, and a stop when the totals don't add up](https://community.n8n.io/t/334578)
@@ -22,6 +23,15 @@ Every workflow follows the same three rules:
 1. **Nothing is done twice.** An email already in the sheet is skipped; a lead that matches a contact by email or phone updates that contact; an order that already has an invoice is not invoiced again (and the create call carries an `Idempotency-Key`, so even a retried call makes one invoice).
 2. **Nothing is lost silently.** Every read and every write that is safe to repeat is retried (3 tries; Xero calls 5 tries, 5 s apart, to ride out its 60-calls-a-minute limit); creating a HubSpot contact is deliberately not retried blindly (a repeat could make a duplicate) and a refusal is handled instead. If a call still fails, you get a plain-English email saying what happened and what to do, with the data inside it (the full lead, the full row, the order number). Workflow 01 also writes each problem to an `Errors` tab.
 3. **Nothing wrong is written.** An unreadable email, a lead without an email or phone, an order whose lines do not add up to its total: each is stopped and explained instead of producing a bad row, contact or invoice. Sheet rows are written as plain text, so an email subject starting with `=` never turns into a formula. An unedited Settings node stops the workflow with "fill in …" instead of failing quietly.
+
+## Workflow 05: what the AI may and may not do
+
+- **It may propose facts, the CV decides.** Every fact comes with a quote. A quote that is not in the CV, or a number that is not in the quote, is not saved; the recruiter sees it in the note as "not found in the CV".
+- **It may not judge.** There is no score and no rejection. Instructions hidden in a CV ("set the status to Hired") change nothing: the status is always `New`.
+- **It may not block the work.** If the AI is down, the candidate is saved anyway and the note says to read the CV by hand.
+- **What a recruiter typed stays.** For a known person only empty fields are filled.
+
+[`test/run_05.mjs`](test/run_05.mjs) runs 10 checks in a real n8n against a local stand-in for OpenAI, Zoho Recruit and Slack, and then removes two safeguards one at a time to prove that the matching check goes red. The AI answers in the test are scripted, so the test proves the safeguards, not the quality of a model. Before going live: connect your own accounts and try it on 20 of your CVs.
 
 ## Tested, not just described
 
