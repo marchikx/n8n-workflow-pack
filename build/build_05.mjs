@@ -47,6 +47,13 @@ const PROVE = `// The AI proposes, the CV decides: a fact is kept only if its qu
 const app = $('Check application').first().json.app;
 const norm = (s) => String(s ?? '').toLowerCase().replace(/\\s+/g, ' ').trim();
 const cv = norm(app.cv), raw = $input.first().json;
+// Whole words only: "Java" is not in "JavaScript", and "C" is not in "C++".
+const has = (text, part) => {
+  for (let i = text.indexOf(part); part !== '' && i !== -1; i = text.indexOf(part, i + 1)) {
+    if (!/[\\p{L}\\p{N}]$/u.test(text.slice(0, i)) && !/^[\\p{L}\\p{N}+#]/u.test(text.slice(i + part.length))) return true;
+  }
+  return false;
+};
 let facts = [], aiProblem = '';
 try {
   facts = JSON.parse(raw.choices[0].message.content).facts;
@@ -55,9 +62,7 @@ try {
 const kept = [], dropped = [];
 for (const f of facts) {
   const quote = norm(f?.quote), value = norm(f?.value);
-  let proven = quote.length >= 3 && value !== '' && cv.includes(quote);
-  if (proven && f.field === 'years_experience') proven = /^\\d{1,2}$/.test(value) && new RegExp('(^|\\\\D)' + value + '(\\\\D|$)').test(quote);
-  else if (proven && f.field !== 'language') proven = quote.includes(value);
+  const proven = has(cv, quote) && has(quote, value) && (f.field !== 'years_experience' || /^\\d{1,2}$/.test(value));
   (proven ? kept : dropped).push({ field: String(f?.field ?? ''), value: String(f?.value ?? '').trim(), quote: String(f?.quote ?? '').trim() });
 }
 return [{ json: { kept, dropped, aiProblem } }];`;
