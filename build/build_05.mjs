@@ -90,8 +90,9 @@ const note = [
 return [{ json: { mode: found ? 'known person' : 'new person', body: { data: [record], duplicate_check_fields: ['Email'] }, note } }];`;
 
 const SAVED = `// Zoho can answer 200 and still refuse the record; that must not look like success.
+// No colons in the message, because n8n shows only the part after the last one.
 const r = $input.first().json.data?.[0];
-if (r?.code !== 'SUCCESS' || !r.details?.id) throw new Error('ATS refused the candidate: ' + JSON.stringify(r ?? $input.first().json).slice(0, 300));
+if (r?.code !== 'SUCCESS' || !r.details?.id) throw new Error(('ATS refused the candidate, ' + [r?.code, r?.message, r?.details?.api_name && 'field ' + r.details.api_name].filter(Boolean).join(', ')).replace(/:/g, ' '));
 return [{ json: { id: r.details.id, note: $('Create or fill gaps').first().json.note } }];`;
 
 const ALERT = `// One message a person can act on, with the whole application inside, so nothing has to be looked up in n8n.

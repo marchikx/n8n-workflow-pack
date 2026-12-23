@@ -226,7 +226,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "// Zoho can answer 200 and still refuse the record; that must not look like success.\nconst r = $input.first().json.data?.[0];\nif (r?.code !== 'SUCCESS' || !r.details?.id) throw new Error('ATS refused the candidate: ' + JSON.stringify(r ?? $input.first().json).slice(0, 300));\nreturn [{ json: { id: r.details.id, note: $('Create or fill gaps').first().json.note } }];"
+        "jsCode": "// Zoho can answer 200 and still refuse the record; that must not look like success.\n// No colons in the message, because n8n shows only the part after the last one.\nconst r = $input.first().json.data?.[0];\nif (r?.code !== 'SUCCESS' || !r.details?.id) throw new Error(('ATS refused the candidate, ' + [r?.code, r?.message, r?.details?.api_name && 'field ' + r.details.api_name].filter(Boolean).join(', ')).replace(/:/g, ' '));\nreturn [{ json: { id: r.details.id, note: $('Create or fill gaps').first().json.note } }];"
       },
       "onError": "continueErrorOutput"
     },
